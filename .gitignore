@@ -9,3 +9,9 @@ browser_profile/
 .uv/
 credentials.json
 token.json
+.pi/
+
+# Static viewer: generated exports + LLM title cache (regenerate via
+# scripts/export_viewer.py; never commit multi-MB snapshots).
+viewer/listings.json
+viewer/.title_cache.json

@@ -21,6 +21,7 @@ Rent591 rental scout: 591.com.tw ingestion → DINOv3 dedup → Qwen vision (Oll
 .venv/bin/python -m ruff check .              # lint — clean at HEAD, keep it that way
 .venv/bin/python scripts/backup.py            # snapshot DB+model heads → data/backups/ (run before purge_noncompliant.py)
 .venv/bin/python scripts/backfill_vision.py   # resumable Qwen re-run after prompt changes (~200s/listing)
+.venv/bin/python scripts/export_viewer.py     # regenerate the read-only static viewer snapshot (--no-llm skips English titles)
 bash scripts/run_incoming.sh                  # git pull --ff-only + --incoming (what the systemd timer runs)
 gh workflow run scrape_relay.yml              # manual relay trigger
 ```
@@ -43,6 +44,7 @@ Dedup test fixtures need structured shapes: DINOv3 CLS collapses on textureless 
 - Local cadence is NOT automatic: `scripts/systemd/rent591-incoming.{service,timer}` (30-min cycle) runs `run_incoming.sh` = git pull --ff-only + `--incoming` (pull failure tolerated); no-systemd hosts use `scripts/run_scheduler.sh`.
 - Only the DB holds non-re-derivable data (ratings/comments, `dynamic_preferences`, DINOv3 embeddings of soon-delisted photos); `models/` auto-retrains from it. Run `scripts/backup.py` before `scripts/purge_noncompliant.py` (deletes with no confirmation). GDrive backup + fresh-machine bootstrap: `docs/gdrive-backup.md`, `scripts/bootstrap.py`.
 - Env config is read at import time in `main.py`/`src/` (module-level `os.environ`) — README "Setup" has the full var list (`X591_*`, `PROXY_*`, `NTFY_TOPIC`, `OLLAMA_*`, `SCORE_THRESHOLD`, `RATED_THRESHOLD`, `HARD_PRICE_*`, plus the probe tunables `DINO_PROBE_ALPHA`/`DINO_PROBE_PATH`, `BATH_PROBE_ALPHA_HEAVY`/`BATH_PROBE_ALPHA_SOFT`/`BATH_PROBE_SOFT_N`/`BATH_PROBE_MIN_RATED`/`BATH_PROBE_PATH`/`BATH_SIM_MIN`, `LIKED_MIN_SCORE`). Alphas must be strictly positive: a zero alpha makes the ridge system exactly singular and LAPACK returns garbage rather than raising, which would then be persisted.
+- The static viewer (`viewer/` + `scripts/export_viewer.py` + `tests/test_viewer_export.py`) is zero-coupling and read-only: the export imports nothing from `src/` (stdlib + requests only), opens the DB `mode=ro`, and has no write-back endpoint. `viewer/listings.json` + `viewer/.title_cache.json` are generated artifacts (gitignored); the title cache is keyed by sha256(title + description excerpt), so re-exports are incremental. English titles/summaries go through the local Strata text model (`VIEWER_LLM_URL`/`VIEWER_LLM_MODEL`, default `:8879` qwen4-35b). Serve from the repo root (`python -m http.server --bind 127.0.0.1` → `/viewer/`) so the root-relative `/data/images/...` photo paths resolve. `listings`/`listing_images` schema changes must update the export SELECT AND the test fixture DDL — note `listing_images.listing_id` is TEXT in production (the export normalizes keys with `str()` defensively).
 
 ## Deeper docs
 

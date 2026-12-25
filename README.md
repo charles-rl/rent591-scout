@@ -187,6 +187,27 @@ Hosts without systemd/cron (e.g. containers) can run the loop fallback instead:
 nohup bash scripts/run_scheduler.sh >> data/logs/scheduler.log 2>&1 &
 ```
 
+### Static local viewer (read-only)
+
+A dependency-free local browser for the DB, built to `docs/website_viewer_playbook.md`.
+Zero coupling: the export opens `data/apartments.db` read-only, never writes it, never
+triggers scraping/training, and imports nothing from `src/`.
+
+```bash
+python scripts/export_viewer.py --no-llm   # deterministic English snapshot (fully offline)
+python scripts/export_viewer.py            # + English titles/summaries via Strata qwen4 35b
+                                           # (resumable cache: viewer/.title_cache.json)
+python -m http.server 8765 --bind 127.0.0.1   # serve from the REPO ROOT
+# then open http://127.0.0.1:8765/viewer/
+```
+
+The snapshot `viewer/listings.json` is gitignored (multi-MB, regenerable). The UI is
+English-first: districts, kinds, floors, tags, facilities and warnings are translated
+at export time; raw Chinese lives only in `*_zh` fields behind the collapsed
+"Show original Chinese text" toggle in the detail modal. When Strata is unreachable the
+export degrades to deterministic English titles and stays fully offline (`--no-llm`,
+`--max-llm N`, `--limit N` available).
+
 ## Notes
 
 - Requires Chrome/Chromium for the 591scraper DOM fallback; it degrades gracefully.

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Rent591 Rental Viewer</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to listings</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <h1>Rent591 Rental Viewer</h1>
+      <p class="tagline">Taipei &amp; New Taipei studio apartments — offline snapshot
+        <span id="generated-at" class="muted"></span>
+      </p>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1" class="wrap">
+    <search class="toolbar" aria-label="Filter and sort listings">
+      <div class="toolbar-row">
+        <label class="field field-search">
+          <span>Search</span>
+          <input id="q" type="search" placeholder="Title, district, warnings, notes…"
+                 autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>District</span>
+          <select id="district">
+            <option value="">All districts</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Sort by</span>
+          <select id="sort">
+            <option value="score">Highest score</option>
+            <option value="price">Lowest price</option>
+            <option value="newest">Newest ingested</option>
+          </select>
+        </label>
+        <label class="field field-price">
+          <span>Max price <output id="price-out" for="price">Any</output></span>
+          <input id="price" type="range" min="8000" max="26000" step="500" value="26000">
+        </label>
+      </div>
+      <div class="toolbar-row toolbar-toggles" role="group" aria-label="Quick filters">
+        <button type="button" id="t-active" class="toggle" aria-pressed="true">Active only</button>
+        <button type="button" id="t-dupes" class="toggle" aria-pressed="false">Hide duplicates</button>
+        <button type="button" id="t-unrated" class="toggle" aria-pressed="false">Unrated only</button>
+        <button type="button" id="t-short" class="toggle" aria-pressed="false">Shortlisted only</button>
+      </div>
+    </search>
+
+    <p id="count" class="count" aria-hidden="true"></p>
+    <div id="grid" class="grid"></div>
+    <p id="empty" class="empty" hidden>No rentals match these filters.</p>
+    <p id="load-error" class="empty error" hidden></p>
+    <noscript><p class="empty error">This viewer needs JavaScript to load the local snapshot.</p></noscript>
+  </main>
+
+  <footer class="site-footer wrap">
+    <p class="muted">Static offline viewer — data exported read-only from
+      <code>data/apartments.db</code>. Nothing is written back.</p>
+  </footer>
+
+  <dialog id="detail" closedby="any" aria-labelledby="detail-title">
+    <div class="detail-head">
+      <h2 id="detail-title"></h2>
+      <button type="button" id="detail-close" class="icon-btn" autofocus>Close</button>
+    </div>
+    <div id="detail-body" class="detail-body"></div>
+    <div class="detail-actions">
+      <button type="button" id="detail-short" class="toggle" aria-pressed="false">Add to shortlist</button>
+      <a id="detail-591" class="ext-link" href="#" target="_blank" rel="noopener">Open on 591</a>
+    </div>
+  </dialog>
+
+  <dialog id="lightbox" closedby="any" aria-label="Photo viewer">
+    <div class="lightbox-head">
+      <span id="lb-counter" class="muted"></span>
+      <button type="button" id="lb-close" class="icon-btn" autofocus>Close</button>
+    </div>
+    <div class="lightbox-stage">
+      <button type="button" id="lb-prev" class="lb-nav" aria-label="Previous photo">&#8249;</button>
+      <img id="lb-img" alt="">
+      <button type="button" id="lb-next" class="lb-nav" aria-label="Next photo">&#8250;</button>
+    </div>
+  </dialog>
+
+  <div id="status" class="visually-hidden" role="status"></div>
+</body>
+</html>
