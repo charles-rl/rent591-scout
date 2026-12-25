@@ -50,8 +50,9 @@ ALPHA_HEAVY = float(os.environ.get("BATH_PROBE_ALPHA_HEAVY", "0.05"))
 ALPHA_SOFT = float(os.environ.get("BATH_PROBE_ALPHA_SOFT", "0.01"))
 for _alpha_name, _alpha in (("BATH_PROBE_ALPHA_HEAVY", ALPHA_HEAVY), ("BATH_PROBE_ALPHA_SOFT", ALPHA_SOFT)):
     if not _alpha > 0.0:
-        raise ValueError(f"{_alpha_name} must be > 0 (got {_alpha}); a zero/negative alpha "
-                         "makes the ridge system singular")
+        raise ValueError(
+            f"{_alpha_name} must be > 0 (got {_alpha}); a zero/negative alpha makes the ridge system singular"
+        )
 SOFT_N = int(os.environ.get("BATH_PROBE_SOFT_N", "30"))
 MIN_BATH_RATED = int(os.environ.get("BATH_PROBE_MIN_RATED", "10"))
 BATH_SIM_MIN = float(os.environ.get("BATH_SIM_MIN", "0.30"))
@@ -73,8 +74,11 @@ def _unit(vecs) -> np.ndarray:
     for v in vecs:
         if v is None:
             continue
-        arr = np.frombuffer(v, dtype=np.float32) if isinstance(v, (bytes, bytearray, memoryview)) \
+        arr = (
+            np.frombuffer(v, dtype=np.float32)
+            if isinstance(v, (bytes, bytearray, memoryview))
             else np.asarray(v, dtype=np.float32).ravel()
+        )
         if arr.shape[0] != EMBED_DIM:
             continue
         norm = float(np.linalg.norm(arr))
@@ -130,6 +134,17 @@ def _ridge_fit(X: np.ndarray, y: np.ndarray, alpha: float) -> tuple[np.ndarray, 
 
 def training_data(conn) -> tuple[np.ndarray, np.ndarray, int]:
     """Pooled bathroom-photo vectors X and y=(bath_score-1)/4 for rated listings."""
+    _lids, (X, y) = _grouped_data(conn)
+    return X, y, int(X.shape[0])
+
+
+def _grouped_data(conn) -> tuple[list[str], tuple[np.ndarray, np.ndarray]]:
+    """Per-listing pooled bathroom vectors + normalized labels, listing_id-aligned.
+
+    One row per bathroom-rated listing with a usable 768-d embedding blob. Shared
+    by `training_data` and `cross_fitted_values` so both count `n` identically
+    (see train_if_stale's docstring for why that consistency matters).
+    """
     labels: dict[str, list[np.ndarray]] = {}
     scores: dict[str, float] = {}
     for r in database.get_bath_rated_samples(conn):
@@ -138,13 +153,57 @@ def training_data(conn) -> tuple[np.ndarray, np.ndarray, int]:
             continue
         labels.setdefault(r["listing_id"], []).append(v[0])
         scores[r["listing_id"]] = float(r["bathroom_score"])
-    X, y = [], []
+    lids, X, y = [], [], []
     for lid, vecs in labels.items():
         p = pool_unit(np.stack(vecs))
         if p is not None:
+            lids.append(lid)
             X.append(p)
             y.append((scores[lid] - 1.0) / 4.0)
-    return (np.asarray(X, dtype=np.float32), np.asarray(y, dtype=np.float32), len(X))
+    return lids, (np.asarray(X, dtype=np.float32), np.asarray(y, dtype=np.float32))
+
+
+def cross_fitted_values(conn) -> dict[str, float] | None:
+    """Leave-one-out bath scores {listing_id: 1-5} for bathroom-rated listings.
+
+    Mirrors visual_preference.cross_fitted_values: the probe is fit on the very
+    pooled vectors the XGBoost head's bath_model_score column came from, so its
+    in-sample output leaks the labels it is trained against. Out-of-fold values
+    describe the probe on UNSEEN listings -- what the head must generalize to.
+    Listings without bathroom evidence are absent (callers keep their stored
+    0.0 "no evidence" value). None when there are fewer than MIN_BATH_RATED
+    usable labels or zero variance -- callers then keep the stored values and
+    must warn (fail soft, never crash the head training).
+    """
+    lids, (X, y) = _grouped_data(conn)
+    n = int(X.shape[0])
+    if n < MIN_BATH_RATED:
+        return None
+    if float(np.mean(X.std(axis=0))) < 1e-6:
+        # Every pooled vector identical -> the probe can only emit its bias; LOO
+        # would vary only with the fold mean (noisy label proxy). Nothing to
+        # generalize, same bail as visual_preference.cross_fitted_values.
+        return None
+    alpha = alpha_for(n)
+    out: dict[str, float] = {}
+    for i in range(n):
+        keep = np.ones(n, dtype=bool)
+        keep[i] = False
+        w, b = _ridge_fit(X[keep], y[keep], alpha)
+        out[lids[i]] = float(np.clip(float(X[i] @ w) + b, 0.0, 1.0) * 4.0 + 1.0)
+    return out
+
+
+def train_id_of(weights: np.ndarray, bias: float) -> str:
+    """Content hash of the probe's parameters (same scheme as visual_preference).
+
+    Ties models/xgboost_head.json to the exact bathroom-probe generation its
+    cross-fitted bath column was built from; a retrained probe gets a new id.
+    """
+    import hashlib
+
+    payload = np.asarray(weights, dtype=np.float32).tobytes() + np.float32(bias).tobytes()
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def train_and_save(conn) -> tuple[np.ndarray, float, int]:
@@ -157,8 +216,16 @@ def train_and_save(conn) -> tuple[np.ndarray, float, int]:
     # both call this) otherwise interleave np.savez into the same file and one
     # tmp.replace() can publish a half-written archive.
     tmp = PROBE_PATH.with_name(f"{PROBE_PATH.stem}.tmp.{os.getpid()}.npz")
-    np.savez(tmp, weights=w, bias=np.float32(b), n_trained=np.int32(n),
-             alpha=np.float64(alpha_for(n)))
+    # train_id stamp: mirrors visual_preference.save_probe so scoring._head_is_stale
+    # can prove which probe generation the head's bath column was cross-fitted from.
+    np.savez(
+        tmp,
+        weights=w,
+        bias=np.float32(b),
+        n_trained=np.int32(n),
+        alpha=np.float64(alpha_for(n)),
+        train_id=np.str_(train_id_of(w, b)),
+    )
     tmp.replace(PROBE_PATH)
     logger.info("bathroom probe trained on %d listings (alpha=%.3f)", n, alpha_for(n))
     return w, b, n
@@ -196,6 +263,26 @@ def load_probe() -> tuple[np.ndarray, float, int] | None:
     return (w, b, n) if w.shape == (EMBED_DIM,) else None
 
 
+def load_probe_meta() -> dict | None:
+    """Stamped metadata only; None when the probe is absent or predates stamping.
+
+    Mirrors visual_preference.load_probe_meta: a probe written before the train_id
+    stamp existed cannot be identified, and scoring._head_is_stale treats that as
+    "no provable probe generation" rather than crashing.
+    """
+    try:
+        with np.load(PROBE_PATH) as data:
+            if "train_id" not in data:
+                return None
+            return {
+                "alpha": float(data["alpha"]),
+                "n_trained": int(data["n_trained"]),
+                "train_id": str(data["train_id"]),
+            }
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return None
+
+
 def train_if_stale(conn) -> tuple[np.ndarray, float, int] | None:
     """Load saved probe; retrain when bathroom labels grew past what it saw.
 
@@ -225,8 +312,9 @@ def probe_value(pool: np.ndarray | None, weights: np.ndarray, bias: float) -> fl
     return float(np.clip(float(pool @ weights) + bias, 0.0, 1.0) * 4.0 + 1.0)
 
 
-def predict_listing(conn, dino_vecs: list, centroid: np.ndarray | None,
-                    photo_indices: list[int] | None = None) -> float:
+def predict_listing(
+    conn, dino_vecs: list, centroid: np.ndarray | None, photo_indices: list[int] | None = None
+) -> float:
     """Bathroom score 0-5 for one listing's photos (0.0 = no bathroom evidence).
 
     `photo_indices` are positional indices (into `dino_vecs`) of photos that a

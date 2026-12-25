@@ -174,9 +174,7 @@ def _requeue_missing_image_files(conn: sqlite3.Connection) -> None:
             except OSError:
                 continue
         if not real:
-            conn.execute(
-                "UPDATE listings SET image_status = 'pending' WHERE listing_id = ?", (listing_id,)
-            )
+            conn.execute("UPDATE listings SET image_status = 'pending' WHERE listing_id = ?", (listing_id,))
 
 
 def _backfill_days_on_market(conn: sqlite3.Connection) -> None:
@@ -215,53 +213,102 @@ def _json(value):
 
 def upsert_listing(conn: sqlite3.Connection, listing: dict) -> None:
     cols = [
-        "listing_id", "title", "price", "price_unit", "url", "status", "is_active",
+        "listing_id",
+        "title",
+        "price",
+        "price_unit",
+        "url",
+        "status",
+        "is_active",
         "is_duplicate",
-        "region", "section", "address", "lat", "lng",
-        "community_name", "community_id", "layout", "area", "floor", "shape", "kind_name",
-        "deposit", "rent_per", "rent_per_unit", "browse_count", "refresh_time",
-        "tags", "contain_cost", "raw_search", "raw_metadata", "scraper_raw",
-        "social_house", "facilities",
-        "description", "image_urls", "image_paths",
-        "qwen_warnings", "qwen_vision_flags", "qwen_direct_score", "qwen_score",
+        "region",
+        "section",
+        "address",
+        "lat",
+        "lng",
+        "community_name",
+        "community_id",
+        "layout",
+        "area",
+        "floor",
+        "shape",
+        "kind_name",
+        "deposit",
+        "rent_per",
+        "rent_per_unit",
+        "browse_count",
+        "refresh_time",
+        "tags",
+        "contain_cost",
+        "raw_search",
+        "raw_metadata",
+        "scraper_raw",
+        "social_house",
+        "facilities",
+        "description",
+        "image_urls",
+        "image_paths",
+        "qwen_warnings",
+        "qwen_vision_flags",
+        "qwen_direct_score",
+        "qwen_score",
         "dino_visual_score",
-        "dino_embedding", "predicted_score", "score_source", "heuristic_score",
-        "image_status", "bath_model_score", "days_on_market",
+        "dino_embedding",
+        "predicted_score",
+        "score_source",
+        "heuristic_score",
+        "image_status",
+        "bath_model_score",
+        "days_on_market",
     ]
     placeholders = ", ".join(
         # First insert: never bind a raw NULL — fall back to the stored flag
         # (inactive re-runs) then FALSE, so is_duplicate is never NULL.
         "COALESCE(:is_duplicate, (SELECT is_duplicate FROM listings WHERE listing_id = :listing_id), FALSE)"
-        if c == "is_duplicate" else
-        "COALESCE(:image_status, (SELECT image_status FROM listings WHERE listing_id = :listing_id), 'pending')"
-        if c == "image_status" else f":{c}"
+        if c == "is_duplicate"
+        else "COALESCE(:image_status, (SELECT image_status FROM listings WHERE listing_id = :listing_id), 'pending')"
+        if c == "image_status"
+        else f":{c}"
         for c in cols
     )
     # COALESCE keeps previously stored values when this run's payload is degraded
     # (e.g. detail fetch failed), preventing NULL-wipe of lat/tags/scores.
     sets = ", ".join(
         "is_duplicate=COALESCE(excluded.is_duplicate, listings.is_duplicate, FALSE)"
-        if c == "is_duplicate" else
-        "image_status=COALESCE(excluded.image_status, listings.image_status, 'pending')"
-        if c == "image_status" else f"{c}=COALESCE(excluded.{c}, listings.{c})"
+        if c == "is_duplicate"
+        else "image_status=COALESCE(excluded.image_status, listings.image_status, 'pending')"
+        if c == "image_status"
+        else f"{c}=COALESCE(excluded.{c}, listings.{c})"
         for c in cols
     )
-    sql = f"INSERT INTO listings ({', '.join(cols)}) VALUES ({placeholders}) " \
-          f"ON CONFLICT(listing_id) DO UPDATE SET updated_at=CURRENT_TIMESTAMP, {sets}"
+    sql = (
+        f"INSERT INTO listings ({', '.join(cols)}) VALUES ({placeholders}) "
+        f"ON CONFLICT(listing_id) DO UPDATE SET updated_at=CURRENT_TIMESTAMP, {sets}"
+    )
     row = {c: listing.get(c) for c in cols}
     if row.get("is_duplicate") is not None:
         row["is_duplicate"] = int(bool(row["is_duplicate"]))
-    for j in ("tags", "contain_cost", "raw_search", "raw_metadata", "scraper_raw",
-              "qwen_warnings", "qwen_vision_flags", "image_urls", "image_paths",
-              "facilities"):
+    for j in (
+        "tags",
+        "contain_cost",
+        "raw_search",
+        "raw_metadata",
+        "scraper_raw",
+        "qwen_warnings",
+        "qwen_vision_flags",
+        "image_urls",
+        "image_paths",
+        "facilities",
+    ):
         if row.get(j) is not None and not isinstance(row[j], str):
             row[j] = _json(row[j])
     conn.execute(sql, row)
     conn.commit()
 
 
-def replace_images(conn: sqlite3.Connection, listing_id: str, images: list[dict],
-                   preserve_labels: bool = False) -> None:
+def replace_images(
+    conn: sqlite3.Connection, listing_id: str, images: list[dict], preserve_labels: bool = False
+) -> None:
     """Replace a listing's image rows.
 
     `is_bathroom` is a Qwen detection result costing one vision call per photo, and
@@ -283,8 +330,8 @@ def replace_images(conn: sqlite3.Connection, listing_id: str, images: list[dict]
     prior_by_url: dict | None = None
     if preserve_labels:
         stored = conn.execute(
-            "SELECT ordinal, image_url, is_bathroom FROM listing_images WHERE listing_id=?",
-            (listing_id,)).fetchall()
+            "SELECT ordinal, image_url, is_bathroom FROM listing_images WHERE listing_id=?", (listing_id,)
+        ).fetchall()
         prior_by_ord = {int(r[0]): r[2] for r in stored}
         urls = [r[1] for r in stored]
         if urls and all(urls) and len(set(urls)) == len(urls):
@@ -300,23 +347,49 @@ def replace_images(conn: sqlite3.Connection, listing_id: str, images: list[dict]
         conn.execute(
             "INSERT OR REPLACE INTO listing_images (listing_id, ordinal, image_url, image_path, dino_embedding, is_bathroom) "
             "VALUES (?,?,?,?,?,?)",
-            (listing_id, img.get("ordinal"), img.get("image_url"), img.get("image_path"),
-             img.get("dino_embedding"), label),
+            (
+                listing_id,
+                img.get("ordinal"),
+                img.get("image_url"),
+                img.get("image_path"),
+                img.get("dino_embedding"),
+                label,
+            ),
         )
     conn.commit()
 
 
-def get_all_images(conn: sqlite3.Connection) -> dict[str, list[dict]]:
-    rows = conn.execute(
-        "SELECT listing_id, ordinal, image_url, image_path, dino_embedding, is_bathroom "
-        "FROM listing_images ORDER BY ordinal"
-    ).fetchall()
+def get_all_images(conn: sqlite3.Connection, active_only: bool = False) -> dict[str, list[dict]]:
+    """Per-listing image rows keyed by listing_id.
+
+     `active_only=True` restricts to listings that are still live
+     (is_active = 1 AND status not 'closed'): the DINOv3 dedup baseline must not
+     compare against delisted units, or an expired listing re-posted later (e.g.
+     at a lower price) is silently swallowed as a "duplicate" of its own dead
+    predecessor instead of being evaluated and alerted on.
+    """
+    if active_only:
+        rows = conn.execute(
+            "SELECT i.listing_id, i.ordinal, i.image_url, i.image_path, i.dino_embedding, i.is_bathroom "
+            "FROM listing_images i JOIN listings l ON l.listing_id = i.listing_id "
+            "WHERE IFNULL(l.is_active, 1) = 1 AND (l.status IS NULL OR l.status != 'closed') "
+            "ORDER BY i.ordinal"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT listing_id, ordinal, image_url, image_path, dino_embedding, is_bathroom "
+            "FROM listing_images ORDER BY ordinal"
+        ).fetchall()
     out: dict[str, list[dict]] = {}
     for r in rows:
         out.setdefault(r["listing_id"], []).append(
-            {"ordinal": r["ordinal"], "image_url": r["image_url"],
-             "image_path": r["image_path"], "dino_embedding": r["dino_embedding"],
-             "is_bathroom": r["is_bathroom"]}
+            {
+                "ordinal": r["ordinal"],
+                "image_url": r["image_url"],
+                "image_path": r["image_path"],
+                "dino_embedding": r["dino_embedding"],
+                "is_bathroom": r["is_bathroom"],
+            }
         )
     return out
 
@@ -328,7 +401,7 @@ def get_rating_count(conn: sqlite3.Connection) -> int:
 def get_rated_samples(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT listing_id, dino_embedding, qwen_vision_flags, qwen_warnings, user_score, qwen_direct_score, "
-        "price, area, floor, shape, tags, facilities, contain_cost, description, days_on_market, bath_model_score "
+        "price, area, floor, shape, tags, facilities, contain_cost, description, days_on_market, rent_per, bath_model_score "
         "FROM listings WHERE user_rated = 1"
     ).fetchall()
 
@@ -336,7 +409,7 @@ def get_rated_samples(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 def get_scoring_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT listing_id, dino_embedding, qwen_vision_flags, qwen_warnings, qwen_direct_score, "
-        "price, area, floor, shape, tags, facilities, contain_cost, description, days_on_market, bath_model_score "
+        "price, area, floor, shape, tags, facilities, contain_cost, description, days_on_market, rent_per, bath_model_score "
         "FROM listings WHERE IFNULL(user_rated, 0) != 1"
     ).fetchall()
 
@@ -396,7 +469,9 @@ def get_listing_ids(conn: sqlite3.Connection) -> list[str]:
 
 
 def get_latest_preferences(conn: sqlite3.Connection) -> str | None:
-    row = conn.execute("SELECT prompt_bullet_list FROM dynamic_preferences ORDER BY id DESC LIMIT 1").fetchone()
+    row = conn.execute(
+        "SELECT prompt_bullet_list FROM dynamic_preferences ORDER BY id DESC LIMIT 1"
+    ).fetchone()
     return row[0] if row else None
 
 
@@ -405,10 +480,19 @@ def save_preferences(conn: sqlite3.Connection, bullets: str) -> None:
     conn.commit()
 
 
-def rate_listing(conn: sqlite3.Connection, listing_id: str, score: float,
-                 bathroom: float = 3.0, comment: str = "") -> bool:
+def rate_listing(
+    conn: sqlite3.Connection, listing_id: str, score: float, bathroom: float | None = None, comment: str = ""
+) -> bool:
+    """Persist a user rating. `bathroom=None` never writes a bathroom label.
+
+    COALESCE(?, bathroom_score) keeps a previously stored bathroom score when the
+    caller omits one (first rating -> stays NULL). The old `default=3.0` injected
+    a fake mid-scale bathroom label into every rating that did not mention the
+    bathroom, poisoning bathroom-probe training data.
+    """
     cur = conn.execute(
-        "UPDATE listings SET user_rated=1, user_score=?, bathroom_score=?, user_comments=? WHERE listing_id=?",
+        "UPDATE listings SET user_rated=1, user_score=?, "
+        "bathroom_score=COALESCE(?, bathroom_score), user_comments=? WHERE listing_id=?",
         (score, bathroom, comment, listing_id),
     )
     conn.commit()
@@ -426,8 +510,9 @@ def get_pending_image_listings(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def set_image_status(conn: sqlite3.Connection, listing_id: str, status: str,
-                     image_paths: list | None = None) -> bool:
+def set_image_status(
+    conn: sqlite3.Connection, listing_id: str, status: str, image_paths: list | None = None
+) -> bool:
     """Transition listings.image_status; optionally refresh image_paths JSON."""
     cur = conn.execute(
         "UPDATE listings SET image_status=?, image_paths=COALESCE(?, image_paths), "
@@ -478,9 +563,7 @@ def reset_text_only_notified(conn: sqlite3.Connection, listing_id: str) -> bool:
 # GitHub relay processing state (avoids re-processing unchanged payloads)
 # ---------------------------------------------------------------------------
 def relay_is_processed(conn: sqlite3.Connection, listing_id: str, payload_sha256: str | None) -> bool:
-    row = conn.execute(
-        "SELECT payload_sha256 FROM relay_state WHERE listing_id=?", (listing_id,)
-    ).fetchone()
+    row = conn.execute("SELECT payload_sha256 FROM relay_state WHERE listing_id=?", (listing_id,)).fetchone()
     return bool(row) and row[0] is not None and row[0] == payload_sha256
 
 

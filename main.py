@@ -48,8 +48,15 @@ PLACEHOLDER = os.environ.get("PLACEHOLDER_IMAGES", "").lower() in ("1", "true", 
 INCOMING_DIR = Path(os.environ.get("INCOMING_DIR", ROOT / "data" / "incoming"))
 PROXY_URL = os.environ.get("PROXY_URL", "http://127.0.0.1:8999")
 
-_ROW_JSON_FIELDS = ("tags", "contain_cost", "facilities", "image_urls", "image_paths",
-                    "qwen_warnings", "qwen_vision_flags")
+_ROW_JSON_FIELDS = (
+    "tags",
+    "contain_cost",
+    "facilities",
+    "image_urls",
+    "image_paths",
+    "qwen_warnings",
+    "qwen_vision_flags",
+)
 
 
 def _listing_from_row(row) -> dict:
@@ -90,10 +97,16 @@ def extract_text_warnings(listing: dict) -> list[str]:
     return warnings
 
 
-def load_baseline(conn) -> dict[str, list]:
-    """Stored per-image embeddings keyed by listing_id."""
+def load_baseline(conn, active_only: bool = True) -> dict[str, list]:
+    """Stored per-image embeddings keyed by listing_id (active listings only by default).
+
+    The DINOv3 dedup baseline must not compare against delisted units: an expired
+    listing re-posted later (e.g. at a lower price) would otherwise be silently
+    swallowed as a "duplicate" of its own dead predecessor instead of being
+    evaluated and alerted on.
+    """
     baseline: dict[str, list] = {}
-    for lid, rows in database.get_all_images(conn).items():
+    for lid, rows in database.get_all_images(conn, active_only=active_only).items():
         vecs = []
         for r in rows:
             if r["dino_embedding"]:
@@ -135,10 +148,15 @@ def process_listing(conn, entry: dict, baseline: dict, bullets, do_notify: bool)
         return "inactive"
 
     # 591scraper DOM fallback enrichment (best-effort; needs browser + 591 access).
-    scraper = ingestion.scraper_fallback(listing["listing_id"])
-    if scraper:
-        listing = ingestion.apply_scraper(listing, scraper)
+    # A browser launch PER LISTING: only worth it when the API payload is missing
+    # key fields. apply_scraper only fills blanks, so complete listings would pay
+    # the browser cost for nothing.
     urls = ingestion.fetch_image_urls(item, data)
+    if not listing.get("description") or not urls:
+        scraper = ingestion.scraper_fallback(listing["listing_id"])
+        if scraper:
+            listing = ingestion.apply_scraper(listing, scraper)
+
     image_rows = ingestion.download_images(listing["listing_id"], urls, placeholder=PLACEHOLDER)
 
     listing["image_urls"] = urls
@@ -146,8 +164,15 @@ def process_listing(conn, entry: dict, baseline: dict, bullets, do_notify: bool)
     return finalize_listing(conn, listing, image_rows, baseline, bullets, do_notify)
 
 
-def finalize_listing(conn, listing: dict, image_rows: list[dict], baseline: dict,
-                     bullets, do_notify: bool, proxy: str | None = None) -> str:
+def finalize_listing(
+    conn,
+    listing: dict,
+    image_rows: list[dict],
+    baseline: dict,
+    bullets,
+    do_notify: bool,
+    proxy: str | None = None,
+) -> str:
     """DINOv3 dedup -> Qwen 27B vision -> XGBoost score -> store -> notify.
 
     Shared tail of the live path and the hybrid image-queue path.
@@ -204,11 +229,13 @@ def finalize_listing(conn, listing: dict, image_rows: list[dict], baseline: dict
     # authoritative -- otherwise every backfill pass silently downgrades Qwen's
     # labels to centroid estimates.
     embedded_rows = [r for r in image_rows if r["ordinal"] in new_vecs]
-    bath_covered = bool(embedded_rows) and all(
-        r.get("is_bathroom") is not None for r in embedded_rows)
+    bath_covered = bool(embedded_rows) and all(r.get("is_bathroom") is not None for r in embedded_rows)
     listing["bath_model_score"] = bathroom_probe.predict_listing(
-        conn, photo_vecs, bathroom_probe.bath_centroid(conn),
-        photo_indices=confirmed_bath if bath_covered else None)
+        conn,
+        photo_vecs,
+        bathroom_probe.bath_centroid(conn),
+        photo_indices=confirmed_bath if bath_covered else None,
+    )
     # Only surface the estimate to the vision prompt when the probe carries real
     # signal; a collapsed probe would just add a constant line of noise.
     listing["bath_hint_ok"] = not bathroom_probe.is_degenerate(conn)
@@ -232,8 +259,12 @@ def finalize_listing(conn, listing: dict, image_rows: list[dict], baseline: dict
     listing["dino_visual_score"] = visual_preference.compute_visual_score(conn, dino_vec)
     listing["qwen_score"] = scoring.normalize_qwen(analysis["qwen_direct_score"])
     predicted, source = scoring.predict_score(
-        conn, dino_vec, analysis["vision_flags"], listing["qwen_warnings"],
-        analysis["qwen_direct_score"], listing,
+        conn,
+        dino_vec,
+        analysis["vision_flags"],
+        listing["qwen_warnings"],
+        analysis["qwen_direct_score"],
+        listing,
     )
     listing["predicted_score"] = predicted
     listing["score_source"] = source
@@ -245,18 +276,29 @@ def finalize_listing(conn, listing: dict, image_rows: list[dict], baseline: dict
     # Labels for photos detection never saw (a failed chunk, or bath_flags=None) stay
     # NULL on the new rows; preserve_labels keeps the previous verdict for those ordinals.
     database.replace_images(conn, listing["listing_id"], image_rows, preserve_labels=True)
+    # Same-run twins: baseline was snapshotted before this batch, so without this
+    # the second identical listing ingested in the same run has nothing to match
+    # against and slips through dedup (same-batch twins, e.g. 22143747/22143736).
+    if new_vecs:
+        baseline[listing["listing_id"]] = list(new_vecs.values())
 
     logger.info(
         "%s score=%.2f (%s) warnings=%d",
-        listing["listing_id"], predicted, source, len(listing["qwen_warnings"]),
+        listing["listing_id"],
+        predicted,
+        source,
+        len(listing["qwen_warnings"]),
     )
 
     # Notify. Already-rated listings re-surface when the relay repushes them with
     # changed content (new payload sha); their value is training data, not new matches.
-    already_rated = conn.execute(
-        "SELECT IFNULL(user_rated, 0) FROM listings WHERE listing_id=?",
-        (listing["listing_id"],),
-    ).fetchone()[0] == 1
+    already_rated = (
+        conn.execute(
+            "SELECT IFNULL(user_rated, 0) FROM listings WHERE listing_id=?",
+            (listing["listing_id"],),
+        ).fetchone()[0]
+        == 1
+    )
     if do_notify and not already_rated:
         notifier.send_ntfy_alert(listing, predicted, SCORE_THRESHOLD, proxy=proxy)
     return "stored"
@@ -274,8 +316,20 @@ def run(fixtures: bool, limit: int, do_notify: bool) -> int:
         listings = ingestion.fetch_raw_listings(fixtures=fixtures, limit=limit)
         logger.info("fetched %s listings", len(listings))
         baseline = load_baseline(conn)
+        # Live mode has no relay idempotency (relay_is_processed is --incoming
+        # only): re-processing stored ids would re-run DINOv3 + Qwen on every
+        # cycle and re-alert units the user already rated. Content-change
+        # re-pushes are the relay path's job (payload_sha256), so skipping
+        # already-stored ids here is safe.
+        stored_ids = set(database.get_listing_ids(conn))
+        skipped_stored = 0
 
         for entry in listings:
+            lid = str((entry.get("raw_search") or {}).get("id") or "")
+            if lid and lid in stored_ids:
+                skipped_stored += 1
+                logger.info("%s already stored -> skip (live pass has no change detection)", lid)
+                continue
             try:
                 outcome = process_listing(conn, entry, baseline, bullets, do_notify)
                 processed += outcome == "stored"
@@ -291,8 +345,13 @@ def run(fixtures: bool, limit: int, do_notify: bool) -> int:
     finally:
         if conn is not None:
             conn.close()
-    logger.info("done: %s new listings processed, %s hard-filtered, %s failed",
-                processed, filtered, failed)
+    logger.info(
+        "done: %s new listings processed, %s hard-filtered, %s failed, %s already stored",
+        processed,
+        filtered,
+        failed,
+        skipped_stored,
+    )
     return 1 if failed else 0
 
 
@@ -313,8 +372,16 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
         logger.error("incoming dir not found: %s (run the relay or `git pull` first)", listings_dir)
         return 1
     conn = None
-    counters = {"ingested": 0, "inactive": 0, "skipped": 0, "stored": 0,
-                "duplicate": 0, "failed": 0, "queued": 0, "filtered": 0}
+    counters = {
+        "ingested": 0,
+        "inactive": 0,
+        "skipped": 0,
+        "stored": 0,
+        "duplicate": 0,
+        "failed": 0,
+        "queued": 0,
+        "filtered": 0,
+    }
     vision_targets: dict[str, list[dict]] = {}
     try:
         conn = database.connect()
@@ -340,7 +407,8 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
                 continue
             try:
                 listing = ingestion.normalize_listing(
-                    payload.get("raw_search"), payload.get("raw_metadata"),
+                    payload.get("raw_search"),
+                    payload.get("raw_metadata"),
                     detail_failed=payload.get("detail_failed", False),
                 )
                 keep, reasons = ingestion.passes_hard_filters(listing)
@@ -362,14 +430,20 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
                     heur_score, heur_flags = scoring.compute_heuristic_score(listing)
                     listing["heuristic_score"] = heur_score
                     listing["qwen_warnings"] = list(
-                        dict.fromkeys(extract_text_warnings(listing) + heur_flags))
+                        dict.fromkeys(extract_text_warnings(listing) + heur_flags)
+                    )
                     urls = payload.get("image_urls") or []
                     listing["image_urls"] = urls
                     rows = []
                     for ordinal, url in enumerate(urls):
                         p = incoming_dir / "images" / lid / f"{ordinal:02d}.webp"
-                        rows.append({"ordinal": ordinal, "image_url": url,
-                                     "image_path": str(p) if ingestion._valid_webp(p) else None})
+                        rows.append(
+                            {
+                                "ordinal": ordinal,
+                                "image_url": url,
+                                "image_path": str(p) if ingestion._valid_webp(p) else None,
+                            }
+                        )
                     if not urls:
                         listing["image_status"] = "skipped"
                         vision_targets[lid] = []
@@ -429,8 +503,7 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
         stored_images = database.get_all_images(conn)
         for row in database.get_completed_unscored(conn):
             lid = str(row["listing_id"])
-            vision_targets.setdefault(
-                lid, [r for r in stored_images.get(lid, []) if r.get("image_path")])
+            vision_targets.setdefault(lid, [r for r in stored_images.get(lid, []) if r.get("image_path")])
 
         if vision_targets:
             baseline = load_baseline(conn)
@@ -440,8 +513,13 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
                     continue
                 try:
                     outcome = finalize_listing(
-                        conn, _listing_from_row(row), rows, baseline, bullets,
-                        effective_notify, proxy=fetch_route,
+                        conn,
+                        _listing_from_row(row),
+                        rows,
+                        baseline,
+                        bullets,
+                        effective_notify,
+                        proxy=fetch_route,
                     )
                     counters[outcome] += 1
                 except Exception:
@@ -467,10 +545,17 @@ def run_incoming(incoming_dir: Path, limit: int, do_notify: bool | None) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description="591-mcp-vision pipeline")
     parser.add_argument("--fixtures", action="store_true", help="offline mode using captured fixtures")
-    parser.add_argument("--incoming", action="store_true",
-                        help="offline mode over data/incoming/ (GitHub Actions relay payloads)")
-    parser.add_argument("--incoming-dir", type=Path, default=INCOMING_DIR,
-                        help="relay payload directory (default: data/incoming)")
+    parser.add_argument(
+        "--incoming",
+        action="store_true",
+        help="offline mode over data/incoming/ (GitHub Actions relay payloads)",
+    )
+    parser.add_argument(
+        "--incoming-dir",
+        type=Path,
+        default=INCOMING_DIR,
+        help="relay payload directory (default: data/incoming)",
+    )
     parser.add_argument("--limit", type=int, default=-1, help="max listings to process")
     parser.add_argument("--notify", dest="notify", action="store_true", default=None)
     parser.add_argument("--no-notify", dest="notify", action="store_false")

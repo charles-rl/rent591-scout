@@ -1,63 +1,96 @@
 #!/usr/bin/env python3
-"""CLI feedback tool: rate a 591 listing and (optionally) consolidate dynamic preferences."""
+"""Rate a listing by ID. Usage: rate.py --id <ID> --score <1-5> [--bathroom <1-5>] [--comment "..."]"""
 
 from __future__ import annotations
 
 import argparse
+import logging
+import math
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 from src import database, dynamic_prompt, scoring
 
+logger = logging.getLogger("rate")
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Rate a 591 Apartment")
-    parser.add_argument("--id", required=True, help="591 Listing ID")
+
+def _validate_rating(value: float, name: str) -> float:
+    """Scores live on the 1.0-5.0 probe scale; NaN/Inf/out-of-range poison training.
+
+    argparse's type=float happily accepts 'nan'/'inf', so validate here and exit
+    non-zero rather than storing a garbage label.
+    """
+    if not math.isfinite(value) or not (1.0 <= value <= 5.0):
+        logger.error("--%s must be a finite number in [1.0, 5.0], got %r", name, value)
+        sys.exit(2)
+    return value
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    parser = argparse.ArgumentParser(description="Rate a listing to retrain the scoring head.")
+    parser.add_argument("--id", required=True, help="Listing ID")
     parser.add_argument("--score", type=float, required=True, help="Overall Score 1-5")
-    parser.add_argument("--bathroom", type=float, default=3.0, help="Bathroom Score 1-5")
-    parser.add_argument("--comment", type=str, default="", help="User + Partner feedback text")
-    parser.add_argument("--db", type=str, default=None, help="Path to SQLite DB")
+    parser.add_argument(
+        "--bathroom",
+        type=float,
+        default=None,
+        help="Bathroom Score 1-5 (omit to leave the bathroom score untouched)",
+    )
+    parser.add_argument("--comment", default="", help="Optional rating comment")
     args = parser.parse_args()
+    score = _validate_rating(args.score, "score")
+    bathroom = None if args.bathroom is None else _validate_rating(args.bathroom, "bathroom")
 
-    conn = database.connect(args.db)
-    ok = database.rate_listing(conn, args.id, args.score, args.bathroom, args.comment)
+    conn = database.connect()
+    ok = database.rate_listing(conn, args.id, score, bathroom, args.comment)
     if not ok:
-        print(f"Listing {args.id} not found in DB.")
-        conn.close()
-        sys.exit(1)
-
-    print(f"Rating saved for listing {args.id}.")
+        logger.error("Listing %s not found", args.id)
+        return 1
 
     if args.comment:
-        try:
-            bullets = dynamic_prompt.update_preferences(conn, args.comment)
-            print(f"Dynamic Preference Prompt updated:\n{bullets}")
-        except Exception as e:
-            print(f"Preference consolidation skipped: {e}")
+        dynamic_prompt.update_preferences(conn, args.comment)
 
-    rated = database.get_rating_count(conn)
-    if rated > scoring.RATED_THRESHOLD:
-        print(f"{rated} rated listings (> {scoring.RATED_THRESHOLD}) -> retraining XGBoost head...")
+    # Retrain the scoring head when enough ratings exist, then rescore the backlog.
+    if database.get_rating_count(conn) >= scoring.RATED_THRESHOLD:
+        scoring.train_and_save(conn)
+        scored = scoring.score_all_unrated(conn)
+        logger.info("Retrained head. Rescored %d listings.", scored)
+
+        # Collapse guard: warn when the new head's mean is far from the
+        # human-labelled mean (e.g. a degenerate ridge probe flattened scores).
         try:
-            scoring.train_and_save(conn)
-            print("XGBoost model head retrained.")
-        except Exception as e:
-            print(f"Retrain skipped: {e}")
-            conn.close()
-            return
-        try:
-            # Rescore + run the collapse guard: without this every persisted
-            # predicted_score would still come from the PREVIOUS head, and the
-            # guard (only reachable from score_all_unrated) would never fire on
-            # this path -- the one retrain that runs unattended.
-            n = scoring.score_all_unrated(conn)
-            print(f"Rescored {n} unrated listings against the new head.")
-        except Exception as e:
-            print(f"Rescore skipped (head was retrained): {e}")
+            rows = conn.execute(
+                "SELECT user_score, predicted_score FROM listings WHERE user_rated=1"
+            ).fetchall()
+            if len(rows) >= 10:
+                from statistics import mean
+
+                hum = mean(r["user_score"] for r in rows)
+                pred = mean(r["predicted_score"] or 0.0 for r in rows)
+                if abs(hum - pred) > 1.5:
+                    logger.warning(
+                        "Head mean %.2f deviates >1.5 from human mean %.2f — "
+                        "possible degenerate probe; inspect models/ before trusting scores.",
+                        pred,
+                        hum,
+                    )
+        except Exception:
+            logger.exception("collapse guard failed (non-fatal)")
+
     conn.close()
+    logger.info(
+        "Rated listing %s: score=%.1f bathroom=%s",
+        args.id,
+        score,
+        "n/a" if bathroom is None else f"{bathroom:.1f}",
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

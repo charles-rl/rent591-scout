@@ -39,22 +39,30 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = Path(os.environ.get("FIXTURES_DIR", ROOT / "external" / "mcp-591" / "tests" / "fixtures"))
 IMAGES_DIR = Path(os.environ.get("IMAGES_DIR", ROOT / "data" / "images"))
-_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-       "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36")
+_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
+)
 VERIFY_SSL = os.environ.get("RENT591_SSL_VERIFY", "1").lower() not in ("0", "false", "no")
 MAX_IMAGE_BYTES = int(os.environ.get("MAX_IMAGE_BYTES", str(20 * 1024 * 1024)))
 
 _SESSION = requests.Session()
-_SESSION.headers.update({
-    "User-Agent": _UA,
-    # img1/img2.591.com.tw enforce hotlink protection: image GETs need the site referer.
-    "Referer": "https://rent.591.com.tw/",
-    "Accept": "image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
-})
+_SESSION.headers.update(
+    {
+        "User-Agent": _UA,
+        # img1/img2.591.com.tw enforce hotlink protection: image GETs need the site referer.
+        "Referer": "https://rent.591.com.tw/",
+        "Accept": "image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+    }
+)
 _SESSION.verify = VERIFY_SSL
 _IMAGE_RETRY = Retry(
-    total=2, connect=2, read=2, status=2, backoff_factor=0.5,
+    total=2,
+    connect=2,
+    read=2,
+    status=2,
+    backoff_factor=0.5,
     status_forcelist=(429, 500, 502, 503, 504),
     allowed_methods=frozenset({"GET"}),
 )
@@ -71,8 +79,7 @@ def _resolve_region_sections(region_name: str, section_name: str) -> tuple[int, 
     if section_name:
         wanted = list(dict.fromkeys(s.strip() for s in section_name.split(",") if s.strip()))
         section_ids = [
-            sid for sname in wanted
-            for sid, (s_, rid) in SECTIONS.items() if s_ == sname and rid == region_id
+            sid for sname in wanted for sid, (s_, rid) in SECTIONS.items() if s_ == sname and rid == region_id
         ]
         if len(section_ids) != len(wanted):
             raise ValueError(f"unknown section(s) {wanted!r} in {region_name}")
@@ -112,8 +119,9 @@ def _resolve_queries() -> list[tuple[int, list[int]]]:
             queries.append(_resolve_region_sections(region_name.strip(), sections.strip()))
         if queries:
             return queries
-    return [_resolve_region_sections(
-        os.environ.get("X591_REGION", "台北市"), os.environ.get("X591_SECTION", ""))]
+    return [
+        _resolve_region_sections(os.environ.get("X591_REGION", "台北市"), os.environ.get("X591_SECTION", ""))
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -124,13 +132,61 @@ HARD_PRICE_MIN = int(os.environ.get("HARD_PRICE_MIN", "10000"))
 HARD_PRICE_MAX = int(os.environ.get("HARD_PRICE_MAX", "17000"))
 HARD_MIN_AREA_PING = float(os.environ.get("HARD_MIN_AREA_PING", "6.0"))
 ACCEPTED_KIND_NAMES = frozenset(ACCEPTED_RENT_KINDS.values())
-COOKING_PROHIBITIONS = ("嚴禁開伙", "嚴禁開火", "不可開伙", "禁止開伙",
-                        "不可煮食", "禁止煮食", "不可炊煮", "禁止炊煮")
+COOKING_PROHIBITIONS = (
+    "嚴禁開伙",
+    "嚴禁開火",
+    "不可開伙",
+    "禁止開伙",
+    "不可煮食",
+    "禁止煮食",
+    "不可炊煮",
+    "禁止炊煮",
+)
 GENDER_RESTRICTION_RE = re.compile(r"(?<!不)限[男女]|(?<!不)[男女](?:性|生)?限")
 
 
 def _filters_enabled() -> bool:
     return os.environ.get("ENFORCE_HARD_FILTERS", "1").lower() not in ("0", "false", "no")
+
+
+def _warn_search_gate_conflicts() -> None:
+    """Warn when the SEARCH filters (X591_PRICE_STR / X591_KINDS) disagree with the
+    hard GATE (HARD_PRICE_MIN/MAX, ACCEPTED_RENT_KINDS).
+
+    Both sides enforce the same passes_hard_filters (relay side in
+    dump_relay_payloads, incoming side here), so a search WIDER than the gate
+    wastes relay payloads on guaranteed drops, and a search NARROWER than the
+    gate silently hides listings the gate would accept. Mismatch is not fatal:
+    log once per fetch startup and keep going.
+    """
+    price_str = os.environ.get("X591_PRICE_STR", "10000_17000")
+    parts = price_str.split("_")
+    try:
+        search_lo, search_hi = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
+        search_lo = search_hi = None
+    if search_lo is not None and (search_lo != HARD_PRICE_MIN or search_hi != HARD_PRICE_MAX):
+        logger.warning(
+            "X591_PRICE_STR=%s does not match the hard gate [%d,%d] "
+            "(HARD_PRICE_MIN/HARD_PRICE_MAX); search/gate mismatch wastes "
+            "payloads or hides accepted listings",
+            price_str,
+            HARD_PRICE_MIN,
+            HARD_PRICE_MAX,
+        )
+    if os.environ.get("X591_KIND"):
+        search_kinds = {os.environ["X591_KIND"].strip()}
+    else:
+        search_kinds = {
+            s.strip() for s in os.environ.get("X591_KINDS", "獨立套房,分租套房").split(",") if s.strip()
+        }
+    if search_kinds and search_kinds != set(ACCEPTED_KIND_NAMES):
+        logger.warning(
+            "X591_KINDS=%s does not match the accepted kinds %s; "
+            "search/gate mismatch wastes payloads or hides accepted listings",
+            sorted(search_kinds),
+            sorted(ACCEPTED_KIND_NAMES),
+        )
 
 
 def passes_hard_filters(listing: dict) -> tuple[bool, list[str]]:
@@ -147,15 +203,21 @@ def passes_hard_filters(listing: dict) -> tuple[bool, list[str]]:
     kind_name = listing.get("kind_name")
     if kind_name and kind_name not in ACCEPTED_KIND_NAMES:
         reasons.append(f"kind {kind_name!r} not in {sorted(ACCEPTED_KIND_NAMES)}")
-    blob = " ".join(filter(None, [
-        str(listing.get("description") or ""),
-        " ".join(str(t) for t in (listing.get("tags") or [])),
-    ]))
+    blob = " ".join(
+        filter(
+            None,
+            [
+                str(listing.get("description") or ""),
+                " ".join(str(t) for t in (listing.get("tags") or [])),
+            ],
+        )
+    )
     if any(p in blob for p in COOKING_PROHIBITIONS):
         reasons.append("explicit cooking prohibition")
     gender = str(listing.get("gender") or "")
-    gmatch = (GENDER_RESTRICTION_RE.search(gender)
-              or GENDER_RESTRICTION_RE.search(f"{listing.get('title') or ''} {blob}"))
+    gmatch = GENDER_RESTRICTION_RE.search(gender) or GENDER_RESTRICTION_RE.search(
+        f"{listing.get('title') or ''} {blob}"
+    )
     if gmatch:
         reasons.append(f"gender-restricted listing ({gender or gmatch.group(0)})")
     return (not reasons), reasons
@@ -166,6 +228,7 @@ def passes_hard_filters(listing: dict) -> tuple[bool, list[str]]:
 # --------------------------------------------------------------------------
 def fetch_raw_listings(fixtures: bool = False, limit: int = -1) -> list[dict]:
     """Return list of {"raw_search": item, "raw_metadata": data|None}."""
+    _warn_search_gate_conflicts()
     price_str = os.environ.get("X591_PRICE_STR", "10000_17000")
     first_pages = int(os.environ.get("X591_FIRST_PAGES", "1"))
 
@@ -180,8 +243,11 @@ def fetch_raw_listings(fixtures: bool = False, limit: int = -1) -> list[dict]:
             first_row = 0
             for _ in range(first_pages):
                 result = client.search_rent(
-                    region_id=region_id, section_ids=section_ids, kind=kind,
-                    price_str=price_str, first_row=first_row,
+                    region_id=region_id,
+                    section_ids=section_ids,
+                    kind=kind,
+                    price_str=price_str,
+                    first_row=first_row,
                 )
                 data = result.get("data", {})
                 page_items = data.get("items", [])
@@ -271,8 +337,7 @@ def _info_map(data: dict) -> dict:
     return {x.get("key"): x.get("value") for x in data.get("info", [])}
 
 
-def normalize_listing(raw_search: dict, raw_metadata: dict | None,
-                      detail_failed: bool = False) -> dict:
+def normalize_listing(raw_search: dict, raw_metadata: dict | None, detail_failed: bool = False) -> dict:
     item = raw_search or {}
     data = raw_metadata or {}
     info = _info_map(data)
@@ -312,8 +377,7 @@ def normalize_listing(raw_search: dict, raw_metadata: dict | None,
 
     facility = data.get("service") or {}
     facilities = [
-        f.get("name") for f in facility.get("facility", [])
-        if isinstance(f, dict) and f.get("active")
+        f.get("name") for f in facility.get("facility", []) if isinstance(f, dict) and f.get("active")
     ]
     pet_values = [
         str(entry.get("value") or entry.get("name") or "")
@@ -353,12 +417,14 @@ def normalize_listing(raw_search: dict, raw_metadata: dict | None,
         "url": f"https://rent.591.com.tw/{pid}",
         "status": status,
         "is_active": active,
-        "region": gtm.get("region_name") or (REGIONS.get(item.get("regionid")) if item.get("regionid") else None),
+        "region": gtm.get("region_name")
+        or (REGIONS.get(item.get("regionid")) if item.get("regionid") else None),
         "section": gtm.get("section_name"),
         "address": addr.get("data") or item.get("address") or "",
         "lat": lat,
         "lng": lng,
-        "community_name": item.get("community_name") or (data.get("positionRound") or {}).get("communityName"),
+        "community_name": item.get("community_name")
+        or (data.get("positionRound") or {}).get("communityName"),
         "community_id": item.get("community_id") or (data.get("positionRound") or {}).get("communityId"),
         "layout": item.get("layoutStr") or info.get("layout"),
         "area": area,
@@ -506,7 +572,9 @@ def scraper_fallback(listing_id: str) -> dict | None:
 
             service_el = page.ele("css:section.service", timeout=2)
             result["養寵物"] = (
-                "No" if service_el and "不可養寵物" in (service_el.text or "") else ("Yes" if service_el else None)
+                "No"
+                if service_el and "不可養寵物" in (service_el.text or "")
+                else ("Yes" if service_el else None)
             )
             for label_name in ("租金含", "車位費", "管理費"):
                 label_el = page.ele(f"text={label_name}", timeout=1)
@@ -593,8 +661,9 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
     tmp.replace(path)
 
 
-def dump_relay_payloads(output_dir: str | Path, fixtures: bool = False,
-                        limit: int = -1, placeholder: bool = False) -> int:
+def dump_relay_payloads(
+    output_dir: str | Path, fixtures: bool = False, limit: int = -1, placeholder: bool = False
+) -> int:
     """Scrape (or replay fixtures) and persist raw JSON + WebP for git relay."""
     out = Path(output_dir)
     (out / "listings").mkdir(parents=True, exist_ok=True)
@@ -607,8 +676,8 @@ def dump_relay_payloads(output_dir: str | Path, fixtures: bool = False,
         if not pid or pid == "None":
             continue
         keep, reasons = passes_hard_filters(
-            normalize_listing(item, entry.get("raw_metadata"),
-                              detail_failed=bool(entry.get("detail_failed"))))
+            normalize_listing(item, entry.get("raw_metadata"), detail_failed=bool(entry.get("detail_failed")))
+        )
         if not keep:
             logger.info("relay hard-filter drop %s: %s", pid, "; ".join(reasons))
             filtered += 1
@@ -641,7 +710,9 @@ def dump_relay_payloads(output_dir: str | Path, fixtures: bool = False,
         }
         blob = json.dumps(
             {k: manifest[k] for k in ("detail_failed", "image_urls", "images", "raw_search", "raw_metadata")},
-            sort_keys=True, ensure_ascii=False, default=str,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
         ).encode("utf-8")
         digest = hashlib.sha256(blob).hexdigest()
         lp = out / "listings" / f"{pid}.json"
@@ -658,21 +729,29 @@ def dump_relay_payloads(output_dir: str | Path, fixtures: bool = False,
         for ordinal, data in webp_blobs.items():
             _atomic_write_bytes(out / "images" / pid / f"{ordinal:02d}.webp", data)
         written += 1
-    logger.info("relay dump -> %s: %s written, %s unchanged, %s hard-filtered",
-                out, written, skipped, filtered)
+    logger.info(
+        "relay dump -> %s: %s written, %s unchanged, %s hard-filtered", out, written, skipped, filtered
+    )
     return written
 
 
 def _relay_main(argv: list[str] | None = None) -> int:
     import argparse
+
     parser = argparse.ArgumentParser(description="591 relay scraper (GitHub Actions side)")
     parser.add_argument("--output-dir", default="data/incoming", help="where to write JSON + WebP")
     parser.add_argument("--fixtures", action="store_true", help="replay captured fixtures (offline test)")
     parser.add_argument("--limit", type=int, default=-1)
-    parser.add_argument("--placeholder", action="store_true",
-                        help="synthesize placeholder WebPs instead of fetching the CDN (offline test)")
-    parser.add_argument("--selftest", action="store_true",
-                        help="warm-up + single search_rent page, print result, write nothing")
+    parser.add_argument(
+        "--placeholder",
+        action="store_true",
+        help="synthesize placeholder WebPs instead of fetching the CDN (offline test)",
+    )
+    parser.add_argument(
+        "--selftest",
+        action="store_true",
+        help="warm-up + single search_rent page, print result, write nothing",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.selftest:
@@ -682,17 +761,24 @@ def _relay_main(argv: list[str] | None = None) -> int:
         region_id, section_ids = queries[0]
         kind = kinds[0]
         try:
-            result = client.search_rent(region_id=region_id, section_ids=section_ids, kind=kind,
-                                        price_str=os.environ.get("X591_PRICE_STR", "10000_17000"))
+            result = client.search_rent(
+                region_id=region_id,
+                section_ids=section_ids,
+                kind=kind,
+                price_str=os.environ.get("X591_PRICE_STR", "10000_17000"),
+            )
             data = result.get("data", {})
-            print(f"selftest OK: {len(data.get('items', []))} items, "
-                  f"totalRows={data.get('totalRows')}, cookies={sorted(client._session.cookies.keys())}")
+            print(
+                f"selftest OK: {len(data.get('items', []))} items, "
+                f"totalRows={data.get('totalRows')}, cookies={sorted(client._session.cookies.keys())}"
+            )
             return 0
         except Exception as e:
             print(f"selftest FAILED: {type(e).__name__}: {e}")
             return 1
-    dump_relay_payloads(args.output_dir, fixtures=args.fixtures, limit=args.limit,
-                        placeholder=args.placeholder)
+    dump_relay_payloads(
+        args.output_dir, fixtures=args.fixtures, limit=args.limit, placeholder=args.placeholder
+    )
     return 0
 
 

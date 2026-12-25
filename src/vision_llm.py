@@ -108,6 +108,7 @@ def _image_b64(path: str) -> str | None:
     whole vision pass (DB rows can outlive data/images/ cleanups).
     """
     from PIL import Image
+
     try:
         with Image.open(path) as raw:
             img = raw.convert("RGB")
@@ -178,7 +179,12 @@ def ask_ollama(messages: list[dict], timeout: int = 600) -> str:
 
 
 def parse_json(text: str) -> dict:
-    """Robust JSON extraction: strip fences/code blocks, pull balanced {…} block."""
+    """Robust JSON extraction: strip fences/code blocks, pull balanced {…} block.
+
+    Brace matching is string-literal-aware (a `\"` inside a string value must
+    not end the string), so JSON whose values contain braces is not truncated
+    at the first inner brace the way a naive depth counter is.
+    """
     if not text:
         return {}
     text = text.strip()
@@ -189,15 +195,29 @@ def parse_json(text: str) -> dict:
     if start == -1:
         return {}
     depth = 0
+    in_string = False
+    escaped = False
+    end = -1
     for i in range(start, len(text)):
-        if text[i] == "{":
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
             depth += 1
-        elif text[i] == "}":
+        elif ch == "}":
             depth -= 1
             if depth == 0:
                 end = i + 1
                 break
-    else:
+    if end == -1:
         return {}
     try:
         return json.loads(text[start:end])
@@ -214,7 +234,14 @@ def validate_analysis(data) -> dict | None:
     if not isinstance(data, dict):
         return None
     score = data.get("qwen_direct_score", data.get("predicted_score"))  # accept legacy key
-    if score is None or isinstance(score, (bool, str)):
+    if isinstance(score, str):
+        # Qwen sometimes answers with a numeric string ("4.5"); accept it when it
+        # parses to a finite float. bools stay rejected (bool is int in Python).
+        try:
+            score = float(score.strip())
+        except ValueError:
+            return None
+    if score is None or isinstance(score, bool):
         return None
     try:
         score = float(score)
@@ -244,6 +271,21 @@ def validate_analysis(data) -> dict | None:
     }
 
 
+def _bathroom_priority_paths(image_rows: list[dict]) -> list[str]:
+    """Photo paths for the VLM budget: is_bathroom==1 photos first (relative order
+    preserved), remaining slots filled with the earliest non-bathroom photos.
+
+    bathroom_detect.detect_flags labels every photo before analyze_listing runs,
+    so blindly taking image_paths[:VLM_MAX_IMAGES] can drop a bathroom photo that
+    591 appended last — the model would then score the bathroom blind. Rows
+    without a readable path are skipped (they cannot be shown anyway).
+    """
+    shown = [r for r in image_rows if r.get("image_path")]
+    bathroom = [r for r in shown if r.get("is_bathroom") == 1]
+    rest = [r for r in shown if r.get("is_bathroom") != 1]
+    return [r["image_path"] for r in (bathroom + rest)[:VLM_MAX_IMAGES]]
+
+
 def analyze_listing(listing: dict, image_rows: list[dict], bullets: str | None) -> dict | None:
     """Returns {qwen_warnings, vision_flags, qwen_direct_score} or None on failure.
 
@@ -251,7 +293,7 @@ def analyze_listing(listing: dict, image_rows: list[dict], bullets: str | None) 
     malformed/invalid JSON, then a final text-only attempt (no images) as fallback.
     """
     try:
-        paths = [r["image_path"] for r in image_rows if r.get("image_path")]
+        paths = _bathroom_priority_paths(image_rows)
         messages = build_messages(listing, paths, bullets)
         for attempt in range(1, VLM_ATTEMPTS + 1):
             try:
@@ -284,7 +326,7 @@ def consolidate_preferences(current_bullets: str | None, feedback: str) -> str:
     """Text-only Qwen call merging current preference bullets with new feedback (max 7)."""
     prompt = f"""\
 Current user preferences:
-{current_bullets or '(none)'}
+{current_bullets or "(none)"}
 
 New feedback received: "{feedback}"
 
@@ -295,15 +337,24 @@ Return ONLY the bulleted list, one bullet per line starting with "-".
 """
     try:
         messages = [
-            {"role": "system", "content": "You summarize rental preferences concisely. "
-                            "Always write the bullets in English, even when feedback is in another language."},
+            {
+                "role": "system",
+                "content": "You summarize rental preferences concisely. "
+                "Always write the bullets in English, even when feedback is in another language.",
+            },
             {"role": "user", "content": prompt},
         ]
         raw = ask_ollama(messages, timeout=300)
-        lines = [ln.strip("-• ").strip() for ln in raw.splitlines() if ln.strip().startswith(("-", "•"))]
+        lines = [
+            ln.strip().lstrip("-•*").strip()
+            for ln in raw.splitlines()
+            if ln.strip().startswith(("-", "*", "•"))
+        ]
         if not lines:
-            lines = [ln.strip() for ln in raw.splitlines() if ln.strip()][:7]
-        return "\n".join(f"- {ln}" for ln in lines[:7]) if lines else (current_bullets or "")
+            # No parseable bullets: keep the previous list unchanged — never
+            # promote free prose into the preference bullets.
+            return current_bullets or ""
+        return "\n".join(f"- {ln}" for ln in lines[:7])
     except Exception as e:
         logger.warning("consolidate failed: %s", e)
         return current_bullets or ""

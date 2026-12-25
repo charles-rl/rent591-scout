@@ -44,8 +44,10 @@ PROBE_PATH = Path(os.environ.get("DINO_PROBE_PATH", str(ROOT / "models" / "dino_
 # than raising); tests/test_probe_quality.py enforces the band.
 PROBE_ALPHA = float(os.environ.get("DINO_PROBE_ALPHA", "0.01"))
 if not PROBE_ALPHA > 0.0:
-    raise ValueError(f"DINO_PROBE_ALPHA must be > 0 (got {PROBE_ALPHA}); a zero/negative "
-                     "alpha makes the ridge system singular")
+    raise ValueError(
+        f"DINO_PROBE_ALPHA must be > 0 (got {PROBE_ALPHA}); a zero/negative "
+        "alpha makes the ridge system singular"
+    )
 LIKED_MIN_SCORE = float(os.environ.get("LIKED_MIN_SCORE", "4.0"))
 EMBED_DIM = 768
 
@@ -93,6 +95,7 @@ def train_probe(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, float]:
 def train_id_of(weights: np.ndarray, bias: float) -> str:
     """Content hash of a probe's parameters; ties the head to the exact probe it trained on."""
     import hashlib
+
     payload = np.asarray(weights, dtype=np.float32).tobytes() + np.float32(bias).tobytes()
     return hashlib.sha256(payload).hexdigest()[:16]
 
@@ -106,9 +109,14 @@ def save_probe(weights: np.ndarray, bias: float, n_trained: int = 0) -> None:
     """
     PROBE_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PROBE_PATH.with_name(f"{PROBE_PATH.stem}.tmp.{os.getpid()}.npz")
-    np.savez(tmp, weights=weights, bias=np.float32(bias),
-             alpha=np.float64(PROBE_ALPHA), n_trained=np.int32(n_trained),
-             train_id=np.str_(train_id_of(weights, bias)))
+    np.savez(
+        tmp,
+        weights=weights,
+        bias=np.float32(bias),
+        alpha=np.float64(PROBE_ALPHA),
+        n_trained=np.int32(n_trained),
+        train_id=np.str_(train_id_of(weights, bias)),
+    )
     tmp.replace(PROBE_PATH)
 
 
@@ -118,8 +126,11 @@ def load_probe_meta() -> dict | None:
         with np.load(PROBE_PATH) as data:
             if "train_id" not in data:
                 return None
-            return {"alpha": float(data["alpha"]), "n_trained": int(data["n_trained"]),
-                    "train_id": str(data["train_id"])}
+            return {
+                "alpha": float(data["alpha"]),
+                "n_trained": int(data["n_trained"]),
+                "train_id": str(data["train_id"]),
+            }
     except (OSError, ValueError, KeyError, zipfile.BadZipFile):
         return None
 
@@ -150,8 +161,11 @@ def probe_dataset(rows) -> tuple[np.ndarray, np.ndarray]:
     probe path dies silently. `cross_fitted_values` already worked this way.
     """
     X = _vectors(rows)
-    idx = [j for j, r in enumerate(rows)
-           if r["dino_embedding"] and np.frombuffer(r["dino_embedding"], dtype=np.float32).shape[0] == EMBED_DIM]
+    idx = [
+        j
+        for j, r in enumerate(rows)
+        if r["dino_embedding"] and np.frombuffer(r["dino_embedding"], dtype=np.float32).shape[0] == EMBED_DIM
+    ]
     y = (np.asarray([float(rows[j]["user_score"] or 0.0) for j in idx], dtype=np.float32) - 1.0) / 4.0
     return X, y
 
@@ -211,6 +225,7 @@ class VisualScorer:
         self.phase = phase
         self._centroid = centroid
         self._probe: tuple[np.ndarray, float] | None = None
+        self._fit_failed = False
 
     @classmethod
     def for_conn(cls, conn) -> VisualScorer:
@@ -224,7 +239,20 @@ class VisualScorer:
         if self._probe is None:
             probe = load_probe()
             if probe is None:
-                probe = fit_probe(self._conn)
+                if self._fit_failed:
+                    return 0.5  # neutral; fit_probe already warned once this batch
+                try:
+                    probe = fit_probe(self._conn)
+                except RuntimeError:
+                    # No usable 768-d embedding on ANY rated row yet (fresh DB,
+                    # blobs dropped, or every blob short/zero-norm): fail SOFT to
+                    # the neutral 0.5 instead of taking down the whole scoring
+                    # batch. Cached so a 1400-row backlog warns once, not 1400x.
+                    logger.warning(
+                        "dino probe unfit (no usable embeddings); visual scores fall back to neutral 0.5"
+                    )
+                    self._fit_failed = True
+                    return 0.5
                 try:
                     save_probe(probe[0], probe[1], database.get_rating_count(self._conn))
                 except OSError:

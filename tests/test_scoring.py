@@ -9,8 +9,13 @@ import pytest
 
 from src import database, scoring, visual_preference
 
-FLAGS_A = {"has_bathroom_img": True, "shower_sink_combo": False, "drainage_risk": True,
-           "has_kitchen_sink": True, "has_exterior_window": False}
+FLAGS_A = {
+    "has_bathroom_img": True,
+    "shower_sink_combo": False,
+    "drainage_risk": True,
+    "has_kitchen_sink": True,
+    "has_exterior_window": False,
+}
 FLAGS_B = {k: False for k in scoring._FLAG_ORDER}
 
 
@@ -43,14 +48,18 @@ def _structured(rng, base) -> bytes:
 
 
 def _seed_listing(conn, lid, *, emb, flags, warnings=None, qwen=3.0, rated=None, **tabular):
-    database.upsert_listing(conn, {
-        "listing_id": lid, "title": lid,
-        "dino_embedding": emb,
-        "qwen_vision_flags": flags,
-        "qwen_warnings": warnings or [],
-        "qwen_direct_score": qwen,
-        **tabular,
-    })
+    database.upsert_listing(
+        conn,
+        {
+            "listing_id": lid,
+            "title": lid,
+            "dino_embedding": emb,
+            "qwen_vision_flags": flags,
+            "qwen_warnings": warnings or [],
+            "qwen_direct_score": qwen,
+            **tabular,
+        },
+    )
     if rated is not None:
         assert database.rate_listing(conn, lid, rated)
 
@@ -65,7 +74,8 @@ def _seed_labeled_set(conn, n):
         # razor-edged at a single value.
         score = (4.5 if i % 4 == 0 else 4.0) if hot else (1.5 if i % 4 == 0 else 2.0)
         _seed_listing(
-            conn, f"R{i}",
+            conn,
+            f"R{i}",
             emb=BASE_LIKE.astype(np.float32).tobytes(),
             flags=FLAGS_A if hot else FLAGS_B,
             warnings=["dirty grout"] if hot else [],
@@ -83,20 +93,25 @@ def test_flag_vector_layout_and_dim():
 
 
 def test_fusion_vector_layout():
-    listing = {"price": 12000, "area": 8.0, "floor": "5樓", "shape": "公寓",
-               "description": "電費6元/度，需追垃圾車"}
+    listing = {
+        "price": 12000,
+        "area": 8.0,
+        "floor": "5樓",
+        "shape": "公寓",
+        "description": "電費6元/度，需追垃圾車",
+    }
     vec = scoring.fusion_vector(0.7, 3.0, FLAGS_A, ["w"], listing)
     assert vec.shape == (len(scoring.FEATURE_NAMES),) == (18,)
-    assert vec[0] == pytest.approx(0.7)                      # dino_visual_score
-    assert vec[1] == pytest.approx(0.5)                      # qwen_score = (3-1)/4
+    assert vec[0] == pytest.approx(0.7)  # dino_visual_score
+    assert vec[1] == pytest.approx(0.5)  # qwen_score = (3-1)/4
     np.testing.assert_allclose(vec[2:8], scoring.flag_vector(FLAGS_A, ["w"]))
     assert vec[8] == pytest.approx(np.log1p(12000), abs=1e-4)
     assert vec[9] == pytest.approx(8.0)
-    assert vec[10] == pytest.approx(1500.0)                  # price per ping
+    assert vec[10] == pytest.approx(1500.0)  # price per ping
     assert vec[11] == pytest.approx(5.0)
-    assert vec[12] == 1.0 and vec[13] == 1.0                 # HIGH_ELEC_FEE / MANUAL_TRASH
-    assert vec[14] == 0.0 and vec[15] == 0.0                 # NO_PETS / ELEC_EXTRA_HIGH_COST
-    assert vec[16] == -1.0                                   # log_days_on_market sentinel (absent)
+    assert vec[12] == 1.0 and vec[13] == 1.0  # HIGH_ELEC_FEE / MANUAL_TRASH
+    assert vec[14] == 0.0 and vec[15] == 0.0  # NO_PETS / ELEC_EXTRA_HIGH_COST
+    assert vec[16] == -1.0  # log_days_on_market sentinel (absent)
     empty = scoring.fusion_vector(0.0, None, None, None, None)
     assert empty.shape == (18,) and empty[1] == pytest.approx(0.5)  # neutral qwen_score
     assert empty[17] == 0.0  # bath_model_score absent -> 0, distinct from bad bathroom
@@ -112,8 +127,9 @@ def test_fusion_vector_days_on_market():
 
 def test_days_on_market_sentinel_distinct_from_brand_new():
     absent = scoring.fusion_vector(0.0, 3.0, FLAGS_B, [], {"price": 12000, "area": 8.0})
-    just_posted = scoring.fusion_vector(0.0, 3.0, FLAGS_B, [],
-                                        {"price": 12000, "area": 8.0, "days_on_market": 0.0})
+    just_posted = scoring.fusion_vector(
+        0.0, 3.0, FLAGS_B, [], {"price": 12000, "area": 8.0, "days_on_market": 0.0}
+    )
     # 0.0 age == log1p(0) == 0.0; "never parsed" must be a different value
     assert just_posted[16] == pytest.approx(0.0)
     assert absent[16] == -1.0
@@ -131,7 +147,8 @@ def test_parse_days_on_market():
     # '剛剛' = "just now" -> age 0, NOT unknown
     assert scoring.parse_days_on_market("此房屋在剛剛發佈", today) == 0.0
     # absolute date in the (future) this year -> last year
-    assert scoring.parse_days_on_market("此房屋在11月20日發佈", today) > 300
+    nov20 = scoring.parse_days_on_market("此房屋在11月20日發佈", today)
+    assert nov20 is not None and nov20 > 300
     assert scoring.parse_days_on_market(None, today) is None
     assert scoring.parse_days_on_market("未知時間", today) is None
     # the search-list spelling uses 內, not 前 -- these were unparseable before
@@ -162,8 +179,7 @@ def test_parse_days_on_market_never_yields_a_negative_age():
     assert scoring.parse_days_on_market("此房屋在12月31日發佈", date(2026, 1, 2)) == 2.0
     for day in (1, 15, 28, 31):
         for month in (1, 6, 12):
-            got = scoring.parse_days_on_market(
-                f"此房屋在{month}月{day}日發佈", date(2026, 12, 31))
+            got = scoring.parse_days_on_market(f"此房屋在{month}月{day}日發佈", date(2026, 12, 31))
             assert got is None or got >= 0.0, f"{month}/{day} produced a negative age {got}"
     # 昨日 is a real 1-day age
     assert scoring.parse_days_on_market("昨日更新", date(2026, 12, 30)) == 1.0
@@ -174,8 +190,9 @@ def test_tabular_vector_treats_non_finite_days_on_market_as_unknown():
     "brand new", and log1p(inf) would blow up the head's predict."""
     i = scoring.FEATURE_NAMES.index("log_days_on_market")
     for bad in (float("nan"), float("inf"), float("-inf"), "not-a-number", None):
-        vec = scoring.fusion_vector(0.0, 3.0, FLAGS_B, [],
-                                    {"price": 12000, "area": 8.0, "days_on_market": bad})
+        vec = scoring.fusion_vector(
+            0.0, 3.0, FLAGS_B, [], {"price": 12000, "area": 8.0, "days_on_market": bad}
+        )
         assert vec[i] == -1.0, f"days_on_market={bad!r} must encode as the -1.0 sentinel"
 
 
@@ -204,8 +221,13 @@ def test_relay_import_graph_is_lightweight():
         "import src.ingestion\n"
         "assert callable(src.ingestion.dump_relay_payloads)\n"
     )
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                       check=False, cwd=Path(__file__).resolve().parents[1])
+    r = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+    )
     assert r.returncode == 0, r.stderr
 
 
@@ -214,7 +236,13 @@ def test_parse_floor_number():
     assert scoring.parse_floor_number(3) == 3.0
     assert scoring.parse_floor_number("地下2樓") == -2.0
     assert scoring.parse_floor_number("B1") == -1.0
-    assert scoring.parse_floor_number(None) == 0.0
+    # Unknown/unparseable floors use the -1.0 sentinel, NOT 0.0: 0.0 sat inside
+    # the real floor distribution and let XGBoost split missing-floor rows into
+    # a floor branch they never earned (mirrors log_days_on_market).
+    assert scoring.parse_floor_number(None) == -1.0
+    assert scoring.parse_floor_number("") == -1.0
+    assert scoring.parse_floor_number("頂樓加蓋") == -1.0
+    assert scoring.parse_floor_number("整棟") == -1.0
 
 
 def test_no_pets_detected_from_facilities_and_wording():
@@ -234,11 +262,14 @@ def test_elec_extra_high_cost_rule():
     assert "ELEC_EXTRA_HIGH_COST" in scoring.heuristic_penalties({**base, "price": 16000})
     assert "ELEC_EXTRA_HIGH_COST" not in scoring.heuristic_penalties({**base, "price": 15000})
     assert "ELEC_EXTRA_HIGH_COST" not in scoring.heuristic_penalties(
-        {**base, "price": 16000, "contain_cost": ["含電費"]})
+        {**base, "price": 16000, "contain_cost": ["含電費"]}
+    )
     assert "ELEC_EXTRA_HIGH_COST" not in scoring.heuristic_penalties(
-        {**base, "price": 16000, "description": "租金含電費"})
+        {**base, "price": 16000, "description": "租金含電費"}
+    )
     assert "ELEC_EXTRA_HIGH_COST" in scoring.heuristic_penalties(
-        {**base, "price": 16000, "contain_cost": "[{\"name\": \"含清潔費\"}]"})
+        {**base, "price": 16000, "contain_cost": '[{"name": "含清潔費"}]'}
+    )
 
 
 def test_as_embedding_pads_and_truncates():
@@ -258,8 +289,9 @@ def test_cold_start_returns_qwen_score(tmp_path):
     rng = np.random.default_rng(2)
     _seed_labeled_set(conn, 5)
     assert database.get_rating_count(conn) == 5
-    pred, source = scoring.predict_score(conn, np.frombuffer(_embedding(rng), dtype=np.float32),
-                                         FLAGS_A, [], 3.7)
+    pred, source = scoring.predict_score(
+        conn, np.frombuffer(_embedding(rng), dtype=np.float32), FLAGS_A, [], 3.7
+    )
     assert source == "qwen"
     assert pred == pytest.approx(3.7)
     assert not scoring.MODEL_PATH.exists()
@@ -269,8 +301,9 @@ def test_cold_start_returns_qwen_score(tmp_path):
 def test_cold_start_zero_ratings(tmp_path):
     conn = database.connect(tmp_path / "zero.db")
     rng = np.random.default_rng(3)
-    pred, source = scoring.predict_score(conn, np.frombuffer(_embedding(rng), dtype=np.float32),
-                                         FLAGS_B, ["mold smell"], 2.2)
+    pred, source = scoring.predict_score(
+        conn, np.frombuffer(_embedding(rng), dtype=np.float32), FLAGS_B, ["mold smell"], 2.2
+    )
     assert (source, pred) == ("qwen", pytest.approx(2.2))
     conn.close()
 
@@ -286,8 +319,14 @@ def test_xgboost_trains_on_22_samples_and_predicts(tmp_path):
     assert visual_preference.PROBE_PATH.exists()
 
     rng = np.random.default_rng(99)
-    pred, source = scoring.predict_score(conn, np.frombuffer(_embedding(rng), dtype=np.float32),
-                                         FLAGS_A, ["w"], 3.0, {"price": 13000, "area": 8.0})
+    pred, source = scoring.predict_score(
+        conn,
+        np.frombuffer(_embedding(rng), dtype=np.float32),
+        FLAGS_A,
+        ["w"],
+        3.0,
+        {"price": 13000, "area": 8.0},
+    )
     assert source == "xgboost"
     assert isinstance(pred, float)
     assert 1.0 <= pred <= 5.0
@@ -298,8 +337,9 @@ def test_predict_autotrains_when_model_missing(tmp_path):
     conn = database.connect(tmp_path / "autotrain.db")
     _seed_labeled_set(conn, 25)
     assert not scoring.MODEL_PATH.exists()
-    pred, source = scoring.predict_score(conn, np.zeros(scoring.EMBED_DIM, dtype=np.float32),
-                                         FLAGS_B, [], 3.0)
+    pred, source = scoring.predict_score(
+        conn, np.zeros(scoring.EMBED_DIM, dtype=np.float32), FLAGS_B, [], 3.0
+    )
     assert source == "xgboost"
     assert scoring.MODEL_PATH.exists()
     assert 1.0 <= pred <= 5.0
@@ -311,13 +351,22 @@ def test_model_save_load_roundtrip_matches(tmp_path):
     _seed_labeled_set(conn, 22)
     scoring.train_and_save(conn)
     model = scoring._load_trained_model(conn)
+    assert model is not None
     rng = np.random.default_rng(11)
-    feats = np.stack([
-        scoring.fusion_vector(float(rng.random()), float(rng.uniform(1, 5)), FLAGS_A, ["w"],
-                              {"price": int(rng.uniform(10000, 17000)), "area": 8.0})
-        for _ in range(8)
-    ])
+    feats = np.stack(
+        [
+            scoring.fusion_vector(
+                float(rng.random()),
+                float(rng.uniform(1, 5)),
+                FLAGS_A,
+                ["w"],
+                {"price": int(rng.uniform(10000, 17000)), "area": 8.0},
+            )
+            for _ in range(8)
+        ]
+    )
     reloaded = scoring._load_trained_model(conn)
+    assert reloaded is not None
     np.testing.assert_allclose(model.predict(feats), reloaded.predict(feats), rtol=1e-6)
 
 
@@ -326,8 +375,9 @@ def test_predict_falls_back_to_qwen_on_broken_model(tmp_path, monkeypatch):
     _seed_labeled_set(conn, 22)
     scoring.train_and_save(conn)
     scoring.MODEL_PATH.write_bytes(b"not a valid xgboost model")
-    pred, source = scoring.predict_score(conn, np.zeros(scoring.EMBED_DIM, dtype=np.float32),
-                                         FLAGS_A, [], 4.1)
+    pred, source = scoring.predict_score(
+        conn, np.zeros(scoring.EMBED_DIM, dtype=np.float32), FLAGS_A, [], 4.1
+    )
     assert (source, pred) == ("qwen", pytest.approx(4.1))
     conn.close()
 
@@ -338,15 +388,19 @@ def test_score_all_unrated_cold_backfills_qwen(tmp_path):
     _seed_listing(conn, "U1", emb=_embedding(np.random.default_rng(4)), flags=FLAGS_A, qwen=4.2)
     _seed_listing(conn, "U2", emb=None, flags=FLAGS_B, qwen=2.4)
     assert scoring.score_all_unrated(conn) == 2
-    rows = {r["listing_id"]: (r["predicted_score"], r["score_source"]) for r in
-            conn.execute("SELECT listing_id, predicted_score, score_source FROM listings")}
+    rows = {
+        r["listing_id"]: (r["predicted_score"], r["score_source"])
+        for r in conn.execute("SELECT listing_id, predicted_score, score_source FROM listings")
+    }
     assert rows["U1"] == (pytest.approx(4.2), "qwen")
     assert rows["U2"] == (pytest.approx(2.4), "qwen")
     # Rated rows are excluded from backfill (predicted_score stays NULL).
     assert rows["R0"] == (None, None)
     # Cold start still produces Layer-1/2 scalars (centroid cosine + normalized qwen).
-    prefs = {r["listing_id"]: (r["dino_visual_score"], r["qwen_score"]) for r in conn.execute(
-        "SELECT listing_id, dino_visual_score, qwen_score FROM listings")}
+    prefs = {
+        r["listing_id"]: (r["dino_visual_score"], r["qwen_score"])
+        for r in conn.execute("SELECT listing_id, dino_visual_score, qwen_score FROM listings")
+    }
     assert prefs["U1"][1] == pytest.approx((4.2 - 1) / 4)
     assert 0.0 <= prefs["U1"][0] <= 1.0
     conn.close()
@@ -360,8 +414,10 @@ def test_score_all_unrated_warm_backfills_xgboost(tmp_path):
     _seed_listing(conn, "U2", emb=_structured(rng, BASE_DISLIKE), flags=FLAGS_B, qwen=1.6)
     written = scoring.score_all_unrated(conn)
     assert written == 2
-    rows = {r["listing_id"]: (r["predicted_score"], r["score_source"]) for r in
-            conn.execute("SELECT listing_id, predicted_score, score_source FROM listings")}
+    rows = {
+        r["listing_id"]: (r["predicted_score"], r["score_source"])
+        for r in conn.execute("SELECT listing_id, predicted_score, score_source FROM listings")
+    }
     assert rows["U1"][1] == "xgboost" and 1.0 <= rows["U1"][0] <= 5.0
     assert rows["U2"][1] == "xgboost" and 1.0 <= rows["U2"][0] <= 5.0
     # Higher-signal (hot-flagged) listing should score above the cold one on trained data.
@@ -393,7 +449,7 @@ def test_warn_if_collapsed_flags_constant_predictions(caplog):
     """A head leaning on collapsed features must be reported loudly, naming them."""
     n = len(scoring.FEATURE_NAMES)
     X = np.zeros((40, n), dtype=np.float32)
-    X[:, 0] = 0.69                      # dino_visual_score: constant
+    X[:, 0] = 0.69  # dino_visual_score: constant
     X[:, 1] = np.linspace(0.0, 1.0, 40)  # qwen_score: varies
     preds = {f"L{i}": 3.995 for i in range(40)}  # single plateau
     with caplog.at_level("ERROR", logger="src.scoring"):

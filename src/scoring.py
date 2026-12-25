@@ -88,16 +88,34 @@ def _load_json(raw, default):
 
 
 FEATURE_NAMES = [
-    "dino_visual_score", "qwen_score",
-    "has_bathroom_img", "shower_sink_combo", "drainage_risk", "has_kitchen_sink",
-    "has_exterior_window", "has_warnings",
-    "log_price", "area_ping", "price_per_ping", "floor_num",
-    "HIGH_ELEC_FEE", "MANUAL_TRASH", "NO_PETS", "ELEC_EXTRA_HIGH_COST",
-    "log_days_on_market", "bath_model_score",
+    "dino_visual_score",
+    "qwen_score",
+    "has_bathroom_img",
+    "shower_sink_combo",
+    "drainage_risk",
+    "has_kitchen_sink",
+    "has_exterior_window",
+    "has_warnings",
+    "log_price",
+    "area_ping",
+    "price_per_ping",
+    "floor_num",
+    "HIGH_ELEC_FEE",
+    "MANUAL_TRASH",
+    "NO_PETS",
+    "ELEC_EXTRA_HIGH_COST",
+    "log_days_on_market",
+    "bath_model_score",
 ]
 # Stamped into the head so a rename/reorder of FEATURE_NAMES invalidates it even when
 # the width is unchanged (width alone was the only integrity check before).
 FEATURE_NAMES_SHA = hashlib.sha256("\0".join(FEATURE_NAMES).encode()).hexdigest()[:16]
+# Feature SEMANTICS version. The SHA cannot see a meaning change that keeps the
+# names/width: v2 = floor_num and price_per_ping use the -1.0 unknown sentinel
+# (were 0.0, which read as a real ground-level floor / free-per-ping), and the
+# bath_model_score column is cross-fitted. Heads predating the current version
+# carry no (or an older) stamp and are unconditionally stale.
+FEATURE_VERSION = "2"
 
 
 def normalize_bath(bath_model_score) -> float:
@@ -122,12 +140,20 @@ def _num(value) -> float:
 
 
 def parse_floor_number(floor) -> float:
-    """'12樓' / '5' / 'B1' -> leading floor number as float; basement/unknown -> 0."""
-    m = re.search(r"\d+", str(floor or ""))
+    """'12樓' / '5' / 'B1' -> leading floor number as float; basement negative.
+
+    Unknown floor text ('頂樓加蓋', '整棟', empty/None) -> -1.0 sentinel, NOT 0.0:
+    0.0 sat inside the real floor distribution (between basement -n and 1樓 +n)
+    and let XGBoost split missing-floor rows into a floor branch they never
+    earned. Mirrors the log_days_on_market -1.0 sentinel. (B1 and unknown share
+    the -1.0 branch -- both mean "low/unclear", and no floor parses to 0 anyway.)
+    """
+    s = str(floor or "")
+    m = re.search(r"\d+", s)
     if not m:
-        return 0.0
+        return -1.0
     n = int(m.group(0))
-    return -float(n) if "地" in str(floor) or str(floor).strip().upper().startswith("B") else float(n)
+    return -float(n) if "地" in s or s.strip().upper().startswith("B") else float(n)
 
 
 def normalize_qwen(qwen_direct_score) -> float:
@@ -141,7 +167,17 @@ def tabular_vector(listing: dict | None) -> np.ndarray:
     listing = listing or {}
     price = _num(listing.get("price"))
     area = _num(listing.get("area"))
-    per_ping = price / area if area > 0 else 0.0
+    # price_per_ping: rent/area when area is known, else 591's own per-ping price
+    # (rent_per, 元/坪/月 — same unit), else -1.0 sentinel. 0.0 read as "free per
+    # ping" and sat inside the real distribution's lower tail; the sentinel gets
+    # its own XGBoost branch instead (same pattern as log_days_on_market).
+    rent_per = _num(listing.get("rent_per"))
+    if area > 0:
+        per_ping = price / area
+    elif rent_per > 0:
+        per_ping = rent_per
+    else:
+        per_ping = -1.0
     penalty_flags = set(heuristic_penalties(listing))
     # days_on_market is a pre-computed snapshot (see parse_days_on_market); the
     # -1.0 sentinel below represents "never parsed". A non-numeric value is
@@ -170,30 +206,37 @@ def tabular_vector(listing: dict | None) -> np.ndarray:
     return np.asarray(vec, dtype=np.float32)
 
 
-def fusion_vector(visual_score: float, qwen_direct_score, flags: dict | None,
-                  warnings: list | None, listing: dict | None) -> np.ndarray:
+def fusion_vector(
+    visual_score: float, qwen_direct_score, flags: dict | None, warnings: list | None, listing: dict | None
+) -> np.ndarray:
     """Layer 1 scalar + Layer 2 scalar + vision flags + tabular + bathroom probe -> XGB input."""
     listing = listing or {}
-    return np.concatenate([
-        np.asarray([visual_score, normalize_qwen(qwen_direct_score)], dtype=np.float32),
-        flag_vector(flags, warnings),
-        tabular_vector(listing),
-        np.asarray([normalize_bath(listing.get("bath_model_score"))], dtype=np.float32),
-    ])
+    return np.concatenate(
+        [
+            np.asarray([visual_score, normalize_qwen(qwen_direct_score)], dtype=np.float32),
+            flag_vector(flags, warnings),
+            tabular_vector(listing),
+            np.asarray([normalize_bath(listing.get("bath_model_score"))], dtype=np.float32),
+        ]
+    )
 
 
 def _row_listing(row) -> dict:
     return {
-        "price": row["price"], "area": row["area"], "floor": row["floor"],
-        "shape": row["shape"], "tags": _load_json(row["tags"], []),
+        "price": row["price"],
+        "area": row["area"],
+        "floor": row["floor"],
+        "shape": row["shape"],
+        "tags": _load_json(row["tags"], []),
         "facilities": _load_json(row["facilities"], []),
         "contain_cost": _load_json(row["contain_cost"], []),
         "description": row["description"],
         "days_on_market": row["days_on_market"],
+        "rent_per": row["rent_per"],
     }
 
 
-def _row_features(row, visual_score: float) -> np.ndarray:
+def _row_features(row, visual_score: float, bath_override: float | None = None) -> np.ndarray:
     flags = _load_json(row["qwen_vision_flags"], {})
     warnings = _load_json(row["qwen_warnings"], [])
     listing = _row_listing(row)
@@ -201,6 +244,10 @@ def _row_features(row, visual_score: float) -> np.ndarray:
         listing["bath_model_score"] = row["bath_model_score"]
     except (IndexError, KeyError):
         pass
+    if bath_override is not None:
+        # Out-of-fold bath value for this listing (train_and_save cross-fits the
+        # bath probe the same way Layer 1 is cross-fitted); None = keep stored.
+        listing["bath_model_score"] = bath_override
     return fusion_vector(visual_score, row["qwen_direct_score"], flags, warnings, listing)
 
 
@@ -237,12 +284,16 @@ def _head_is_stale(model, conn) -> bool:
     column that is not derivable from `dino_probe.npz`, so two same-width heads from
     different probe vintages are otherwise byte-indistinguishable.
     """
-    from . import visual_preference
+    from . import bathroom_probe, visual_preference
 
     got = model.get_booster().num_features()
     if got != len(FEATURE_NAMES):
         return True
     attrs = model.get_booster().attributes() or {}
+    # Feature SEMANTICS version (see FEATURE_VERSION): heads trained under older
+    # sentinel/cross-fitting semantics carry no matching stamp and must retrain.
+    if attrs.get("feature_version") != FEATURE_VERSION:
+        return True
     stamp = attrs.get("feature_names_sha")
     if stamp and stamp != FEATURE_NAMES_SHA:
         return True
@@ -267,11 +318,34 @@ def _head_is_stale(model, conn) -> bool:
         # fail the same way and this check would then fire on every predict.
         return True
     n_now = database.get_rating_count(conn)
-    return False if n_now <= meta["n_trained"] else attrs.get("n_trained") != str(n_now)
+    if n_now > meta["n_trained"] and attrs.get("n_trained") != str(n_now):
+        return True
+    # Bathroom probe identity (same reasoning as probe_train_id above): the head's
+    # bath column is cross-fitted from bathroom_probe.npz, so a probe of a
+    # different vintage invalidates the head. No provable probe on disk: only a
+    # head that also trained WITHOUT one is fresh. A head claiming a probe that
+    # no longer exists must retrain; a head stamped without one (bath labels
+    # below BATH_PROBE_MIN_RATED) stays fresh -- otherwise the check would fire
+    # on every predict and retrain in a loop.
+    bath_meta = bathroom_probe.load_probe_meta()
+    head_bath_id = attrs.get("bath_probe_train_id") or ""
+    if bath_meta is None:
+        return bool(head_bath_id)
+    if head_bath_id != bath_meta["train_id"]:
+        return True
+    # n_trained cross-check: same train_id with a different label count means the
+    # probe was rewritten without a weight change (pathological) — retrain.
+    return bool(attrs.get("bath_n_trained")) and int(attrs["bath_n_trained"]) != bath_meta["n_trained"]
 
 
-def predict_score(conn, dino_vec: np.ndarray, flags: dict, warnings: list,
-                  qwen_direct_score: float, listing: dict | None = None) -> tuple[float, str]:
+def predict_score(
+    conn,
+    dino_vec: np.ndarray,
+    flags: dict,
+    warnings: list,
+    qwen_direct_score: float,
+    listing: dict | None = None,
+) -> tuple[float, str]:
     """Return (predicted_score 1-5, score_source 'qwen'|'xgboost')."""
     from . import visual_preference
 
@@ -284,6 +358,8 @@ def predict_score(conn, dino_vec: np.ndarray, flags: dict, warnings: list,
         # Load the model FIRST: it may retrain and overwrite the probe, and the visual
         # scalar must come from the same probe generation as the head's split thresholds.
         model = _load_trained_model(conn)
+        if model is None:  # type-narrowing: allow_retrain=True never returns None
+            raise RuntimeError("scoring head unavailable")
         visual = visual_preference.VisualScorer.for_conn(conn).score(_as_embedding(dino_vec))
         vec = fusion_vector(visual, qwen_direct_score, flags, warnings, listing)
         pred = float(model.predict(vec.reshape(1, -1))[0])
@@ -296,10 +372,10 @@ def predict_score(conn, dino_vec: np.ndarray, flags: dict, warnings: list,
         gc.collect()
 
 
-_MIN_SCORE_SPREAD = 0.05       # std floor for a believable 1-5 score distribution
+_MIN_SCORE_SPREAD = 0.05  # std floor for a believable 1-5 score distribution
 _MIN_SCORE_DISTINCT_RATIO = 0.10  # distinct-value/row ratio floor
-_MIN_COLLAPSE_SAMPLES = 20      # below this the distinct-ratio test is unsatisfiable (0.10*10 == 1.0)
-_MIN_COLLAPSE_STD = 1e-12       # "exactly constant" — std below this is benign
+_MIN_COLLAPSE_SAMPLES = 20  # below this the distinct-ratio test is unsatisfiable (0.10*10 == 1.0)
+_MIN_COLLAPSE_STD = 1e-12  # "exactly constant" — std below this is benign
 
 
 def _warn_if_collapsed(preds: dict[str, float], X: np.ndarray, model=None) -> None:
@@ -360,7 +436,9 @@ def _warn_if_collapsed(preds: dict[str, float], X: np.ndarray, model=None) -> No
         "collapsed score distribution: std=%.4f distinct=%d/%d -- the head is ranking on "
         "degenerate features. Splitting on near-constant columns: %s. Constant but "
         "unsplit (benign): %s. Retrain with `main.py --train` after checking the probe alphas.",
-        spread, distinct, values.size,
+        spread,
+        distinct,
+        values.size,
         ", ".join(collapsed) or "(none detected; head itself may be degenerate)",
         ", ".join(benign) or "none",
     )
@@ -411,9 +489,9 @@ def score_all_unrated(conn) -> int:
     if matured:
         try:
             model = _load_trained_model(conn)
-            X = np.stack([
-                _row_features(r, scorer.score(_as_embedding(r["dino_embedding"]))) for r in rows
-            ])
+            if model is None:  # type-narrowing: allow_retrain=True never returns None
+                raise RuntimeError("scoring head unavailable")
+            X = np.stack([_row_features(r, scorer.score(_as_embedding(r["dino_embedding"]))) for r in rows])
             preds = {r["listing_id"]: float(p) for r, p in zip(rows, model.predict(X), strict=True)}
             _warn_if_collapsed(preds, X, model)
         except Exception:
@@ -431,10 +509,17 @@ def score_all_unrated(conn) -> int:
             updates.append((r["listing_id"], float(r["qwen_direct_score"]), "qwen"))
     if updates:
         database.set_predicted_scores(conn, updates)
-    database.set_preference_scores(conn, [
-        (r["listing_id"], scorer.score(_as_embedding(r["dino_embedding"])), normalize_qwen(r["qwen_direct_score"]))
-        for r in rows
-    ])
+    database.set_preference_scores(
+        conn,
+        [
+            (
+                r["listing_id"],
+                scorer.score(_as_embedding(r["dino_embedding"])),
+                normalize_qwen(r["qwen_direct_score"]),
+            )
+            for r in rows
+        ],
+    )
     logger.info("scored %d unrated listings", len(updates))
     return len(updates)
 
@@ -476,11 +561,16 @@ _FLOOR_RE = re.compile(r"(\d+)")
 
 
 def heuristic_penalties(listing: dict) -> list[str]:
-    blob = " ".join(filter(None, [
-        str(listing.get("description") or ""),
-        " ".join(str(t) for t in (listing.get("tags") or [])),
-        " ".join(str(f) for f in (listing.get("facilities") or [])),
-    ]))
+    blob = " ".join(
+        filter(
+            None,
+            [
+                str(listing.get("description") or ""),
+                " ".join(str(t) for t in (listing.get("tags") or [])),
+                " ".join(str(f) for f in (listing.get("facilities") or [])),
+            ],
+        )
+    )
     flags: list[str] = []
     rates = [float(m.group(1)) for rx in (_ELEC_RATE_RE, _ELEC_PER_RE) for m in rx.finditer(blob)]
     rates += [float(m.group(2)) for m in _ELEC_REVERSED_RE.finditer(blob)]
@@ -510,7 +600,9 @@ def _electricity_included(listing: dict, blob: str) -> bool:
     if isinstance(contain, str):
         contain = _load_json(contain, [])
     for entry in contain:
-        text = str(entry if isinstance(entry, str) else (entry or {}).get("name") or (entry or {}).get("value"))
+        text = str(
+            entry if isinstance(entry, str) else (entry or {}).get("name") or (entry or {}).get("value")
+        )
         if "電費" in text:
             return True
     return any(p in blob for p in _ELEC_INCLUDED_PATTERNS)
@@ -537,9 +629,11 @@ def train_and_save(conn) -> None:
     try:
         visual_probe = visual_preference.fit_probe(conn)
     except Exception:
-        logger.exception("Layer-1 probe training failed; falling back to liked centroid features "
-                         "(note: the SAVED probe is left untouched and will keep being served "
-                         "against a head trained on centroid features)")
+        logger.exception(
+            "Layer-1 probe training failed; falling back to liked centroid features "
+            "(note: the SAVED probe is left untouched and will keep being served "
+            "against a head trained on centroid features)"
+        )
     if visual_probe is not None:
         try:
             visual_preference.save_probe(visual_probe[0], visual_probe[1], len(rows))
@@ -548,15 +642,34 @@ def train_and_save(conn) -> None:
             # file does not carry -- _head_is_stale treats that as stale and
             # retrains, which is the honest outcome over silently pairing a new
             # head with an old probe.
-            logger.exception("saving dino_probe.npz failed; the head trains on the new "
-                             "in-memory probe and will look stale against the on-disk one")
+            logger.exception(
+                "saving dino_probe.npz failed; the head trains on the new "
+                "in-memory probe and will look stale against the on-disk one"
+            )
     centroid = None if visual_probe else visual_preference.liked_centroid(conn)
 
     from . import bathroom_probe
+
+    bath_probe_fit = None
     try:
-        bathroom_probe.train_and_save(conn)
+        bath_probe_fit = bathroom_probe.train_and_save(conn)
     except Exception:
         logger.info("bathroom probe not trained (labels below threshold or no photo labels yet)")
+    # The bath column needs the same out-of-fold treatment as Layer 1: the probe
+    # is fit on the very bathroom-rated rows it labels, so the stored
+    # bath_model_score values leak. None -> keep the stored values (fail soft).
+    bath_cross: dict[str, float] | None = None
+    if bath_probe_fit is not None:
+        try:
+            bath_cross = bathroom_probe.cross_fitted_values(conn)
+        except Exception:
+            logger.exception("bathroom cross-fitting failed; head trains on stored bath_model_score")
+        if bath_cross is None:
+            logger.warning(
+                "bathroom cross_fitted_values returned None -> training head on IN-SAMPLE "
+                "bath_model_score, which reintroduces the bath-column leak (cause: <"
+                "BATH_PROBE_MIN_RATED usable labels or the zero-variance bail)."
+            )
 
     def visual_of(row) -> float:
         vec = _as_embedding(row["dino_embedding"])
@@ -579,19 +692,29 @@ def train_and_save(conn) -> None:
                 "cross_fitted_values returned None -> training head on IN-SAMPLE Layer-1 "
                 "features, which reintroduces the structural leak (XGBoost will take all "
                 "its gain from dino_visual_score). Cause is <3 usable embeddings or the "
-                "zero-variance bail in visual_preference.cross_fitted_values.")
+                "zero-variance bail in visual_preference.cross_fitted_values."
+            )
     else:
         cross_fitted = None
         logger.info("no dino probe -> training head on centroid Layer-1 features")
     if cross_fitted is not None:
-        logger.info("training head on out-of-fold Layer-1 features (%d/%d rows)",
-                    int(np.isfinite(cross_fitted).sum()), len(rows))
-    X = np.stack([
-        _row_features(r, float(cross_fitted[i])
-                      if cross_fitted is not None and np.isfinite(cross_fitted[i])
-                      else visual_of(r))
-        for i, r in enumerate(rows)
-    ])
+        logger.info(
+            "training head on out-of-fold Layer-1 features (%d/%d rows)",
+            int(np.isfinite(cross_fitted).sum()),
+            len(rows),
+        )
+    X = np.stack(
+        [
+            _row_features(
+                r,
+                float(cross_fitted[i])
+                if cross_fitted is not None and np.isfinite(cross_fitted[i])
+                else visual_of(r),
+                bath_override=bath_cross.get(r["listing_id"]) if bath_cross else None,
+            )
+            for i, r in enumerate(rows)
+        ]
+    )
     model = xgb.XGBRegressor(max_depth=3, n_estimators=50, learning_rate=0.1)
     try:
         # Stamp the head with the identity of the probe (and feature set) it trained on.
@@ -602,30 +725,47 @@ def train_and_save(conn) -> None:
         # onto a head trained on NEW geometry, and _head_is_stale would then call the
         # mismatched pair "fresh".
         probe_alpha = str(visual_preference.PROBE_ALPHA) if visual_probe else ""
-        probe_train_id = (visual_preference.train_id_of(visual_probe[0], visual_probe[1])
-                          if visual_probe else "")
+        probe_train_id = (
+            visual_preference.train_id_of(visual_probe[0], visual_probe[1]) if visual_probe else ""
+        )
+        bath_probe_train_id = (
+            bathroom_probe.train_id_of(bath_probe_fit[0], bath_probe_fit[1]) if bath_probe_fit else ""
+        )
         model.fit(X, y)
         booster = model.get_booster()
         for key, value in (
             ("feature_names_sha", FEATURE_NAMES_SHA),
             ("feature_width", str(X.shape[1])),
+            ("feature_version", FEATURE_VERSION),
             ("n_trained", str(len(rows))),
             ("basis", "out-of-fold" if cross_fitted is not None else "in-sample"),
             ("probe_alpha", probe_alpha),
             ("probe_train_id", probe_train_id),
             ("dino_probe", "1" if visual_probe else "0"),
+            ("bath_probe_train_id", bath_probe_train_id),
+            ("bath_n_trained", str(bath_probe_fit[2]) if bath_probe_fit else "0"),
         ):
-            booster.set_attr(**{key: value})
+            # Empty-string attributes are SKIPPED: this xgboost build's attr()
+            # getter asserts a non-empty value, so storing "" (probe absent)
+            # and reading it back via attributes() crashes _head_is_stale.
+            # Absent keys are equivalent -- every reader uses attrs.get(k) with
+            # a falsy-default ("" or None), matching the unset-probe case.
+            if value:
+                booster.set_attr(**{key: value})
         MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = MODEL_PATH.with_name(f"{MODEL_PATH.stem}.tmp.{os.getpid()}.json")
         model.save_model(str(tmp))
         tmp.replace(MODEL_PATH)
-        database.set_preference_scores(conn, [
-            (row["listing_id"], visual_of(row), normalize_qwen(row["qwen_direct_score"]))
-            for row in rows
-        ])
-        logger.info("trained and saved %s on %d rated samples (basis=%s)", MODEL_PATH, len(y),
-                    "out-of-fold" if cross_fitted is not None else "in-sample")
+        database.set_preference_scores(
+            conn,
+            [(row["listing_id"], visual_of(row), normalize_qwen(row["qwen_direct_score"])) for row in rows],
+        )
+        logger.info(
+            "trained and saved %s on %d rated samples (basis=%s)",
+            MODEL_PATH,
+            len(y),
+            "out-of-fold" if cross_fitted is not None else "in-sample",
+        )
     finally:
         del model, X, y
         gc.collect()
