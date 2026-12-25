@@ -3,7 +3,8 @@
 Two-tier system prompt: immutable BASE_SYSTEM_PROMPT (structured JSON) + dynamic
 preference bullets. Uses the non-uncensored local model
 qwen3.8-flash-next-vision (ISTA-DASLab Qwen3.8-Flash-Next GGUF + mmproj vision
-projector, MTP draft) via Ollama /api/chat (vision-capable).
+projector, MTP draft) via Ollama /api/chat or an OpenAI-compatible
+/v1/chat/completions server (the local Strata runtime) -- vision-capable either way.
 """
 
 from __future__ import annotations
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.8-flash-next-vision:latest")
+# Rater protocol: "openai" forces the OpenAI-compatible /v1/chat/completions path
+# (Strata); unset auto-detects -- a base URL ending in /v1 means OpenAI-compatible,
+# anything else keeps the native Ollama /api/chat protocol.
+VLM_PROTOCOL = os.environ.get("VLM_PROTOCOL", "").strip().lower()
 VLM_ATTEMPTS = max(1, int(os.environ.get("VLM_ATTEMPTS", "3")))
 VLM_IMAGE_MAX_SIDE = max(256, int(os.environ.get("VLM_IMAGE_MAX_SIDE", "1024")))
 VLM_MAX_IMAGES = max(1, int(os.environ.get("VLM_MAX_IMAGES", "8")))
@@ -117,7 +122,9 @@ def _image_b64(path: str) -> str | None:
             m = max(w, h)
             if m > VLM_IMAGE_MAX_SIDE:
                 scale = VLM_IMAGE_MAX_SIDE / m
-                img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+                img = img.resize(
+                    (max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS
+                )
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=85)
         finally:
@@ -168,7 +175,61 @@ def build_messages(listing: dict, image_paths: list[str], bullets: str | None) -
     ]
 
 
+def _uses_openai_protocol() -> bool:
+    if VLM_PROTOCOL:
+        return VLM_PROTOCOL.startswith("openai")
+    return OLLAMA_BASE_URL.rstrip("/").endswith("/v1")
+
+
+def _openai_chat_url() -> str:
+    base = OLLAMA_BASE_URL.rstrip("/")
+    if not base.endswith("/v1"):
+        base += "/v1"
+    return f"{base}/chat/completions"
+
+
+def _to_openai_messages(messages: list[dict]) -> list[dict]:
+    """Ollama-style {content, images:[b64]} -> OpenAI content parts with data URIs."""
+    out: list[dict] = []
+    for m in messages:
+        images = m.get("images") or []
+        content = m.get("content", "")
+        role = m.get("role", "user")
+        if not images:
+            out.append({"role": role, "content": content})
+            continue
+        parts: list[dict] = []
+        if content:
+            parts.append({"type": "text", "text": content})
+        parts.extend(
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b}"}} for b in images
+        )
+        out.append({"role": role, "content": parts})
+    return out
+
+
 def ask_ollama(messages: list[dict], timeout: int = 600) -> str:
+    """Send the conversation to the configured rater, return the reply text.
+
+    Single seam for both protocols (tests monkeypatch this function). On the
+    OpenAI path, reasoning models may spend completion tokens on hidden reasoning
+    first; the final answer still lands in message.content as plain text.
+    """
+    if _uses_openai_protocol():
+        resp = requests.post(
+            _openai_chat_url(),
+            json={
+                "model": OLLAMA_MODEL,
+                "messages": _to_openai_messages(messages),
+                "stream": False,
+            },
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        choices = resp.json().get("choices") or []
+        if not choices:
+            raise RuntimeError(f"rater response carried no choices: {resp.text[:200]}")
+        return choices[0].get("message", {}).get("content") or ""
     resp = requests.post(
         f"{OLLAMA_BASE_URL}/api/chat",
         json={"model": OLLAMA_MODEL, "messages": messages, "stream": False},

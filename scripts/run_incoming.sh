@@ -11,6 +11,12 @@ cd "$(dirname "$0")/.."
 # Re-set to http://127.0.0.1:8999 on hosts that still need the tunnel.
 export PROXY_URL="${PROXY_URL:-}"
 
+# Local rater: the Strata OpenAI-compatible server (qwen3.8-flash-next). The /v1
+# suffix auto-selects the OpenAI protocol in src/vision_llm.py. Re-set
+# OLLAMA_BASE_URL/OLLAMA_MODEL (no /v1) to go back to a native Ollama host.
+export OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://127.0.0.1:8878/v1}"
+export OLLAMA_MODEL="${OLLAMA_MODEL:-qwen3.8-flash-next-iq3_s}"
+
 if ! git pull --ff-only origin "$(git rev-parse --abbrev-ref HEAD)"; then
   echo "WARN: git pull failed (offline or diverged) - ingesting existing payloads" >&2
 fi
