@@ -71,7 +71,7 @@ Runtime dependencies split in two: `pyproject.toml` holds the heavy GPU/inferenc
         │ Feedback: rate.py --id N --score 4            │
         │   [--bathroom 1-5] [--comment "..."]          │
         │ → consolidate preference bullets (English)    │
-        │ → >= 20 ratings: retrain head + probe AND     │
+        │ → > 20 ratings: retrain head + probe AND      │
         │   rescore all unrated listings                │
         └──────────────────────────────────────────────┘
 ```
@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS relay_state (
 - price is falsy or outside `[HARD_PRICE_MIN, HARD_PRICE_MAX]`;
 - area is known and `< HARD_MIN_AREA_PING` (unknown area never drops);
 - `kind_name` is known and not in `ACCEPTED_KIND_NAMES` (unknown kind never drops);
-- the description+tags blob contains any `COOKING_PROHIBITIONS` string (e.g. 禁用明火);
+- the description+tags blob contains any `COOKING_PROHIBITIONS` string (e.g. 嚴禁開伙);
 - `GENDER_RESTRICTION_RE` (`(?<!不)限[男女]|(?<!不)[男女](?:性|生)?限`) matches the gender field or the title+body blob.
 
 The **same gate runs on both sides**: relay (`dump_relay_payloads` in GitHub Actions) and incoming (`process_listing` / `run_incoming`). Change one and payloads mismatch.
@@ -251,7 +251,7 @@ The LLM call uses a **Two-Tier System Prompt**: an immutable `BASE_SYSTEM_PROMPT
 - **Bathroom-priority photo selection:** `_bathroom_priority_paths(image_rows)` puts `is_bathroom==1` photos first (relative order preserved), fills remaining budget with the earliest non-bathroom photos, capped at `VLM_MAX_IMAGES` — otherwise a bathroom photo 591 appended last would be dropped and the model would score the bathroom blind.
 - **Message building:** `build_messages` sends the listing facts JSON (title, description, layout, area, floor, shape, tags, contain_cost, facilities, social_house, deposit, rent_per) + base64 images; the bathroom-quality hint line is appended **only** when the probe score is truthy and `listing["bath_hint_ok"]` — a degenerate (collapsed) probe never injects noise, and `bath_model_score=0.0` is falsy so "no evidence" suppresses the hint.
 - **Parsing:** `parse_json` strips code fences and extracts a balanced `{…}` block with **string-literal-aware** brace matching (a `\"` inside a string value must not end the string; inner braces in values don't truncate). `validate_analysis` accepts numeric strings (`"4.5"`), rejects bools/None/NaN/Inf, clamps the score to [1,5], merges flags over `_DEFAULT_FLAGS`, and coerces warnings to `list[str]`.
-- **Fail-soft:** `analyze_listing` returns `None` on total failure (retry note `VLM_ATTEMPTS` times, then give up); the listing stores without vision scores rather than crashing the batch.
+- **Fail-soft:** `analyze_listing` never raises into the batch: it retries up to `VLM_ATTEMPTS` exchanges with a correction note on malformed/invalid JSON, then makes ONE final text-only attempt (listing facts, no images) before returning `None`. What `None` costs depends on the path: in **live mode** `finalize_listing` returns `failed` *before* any DB write (nothing is stored; the listing is retried next run), while in **relay/incoming mode** the row was already stored in Phase 1 without vision scores and the self-heal pass (`get_completed_unscored`) re-feeds it on a later run.
 - **Feedback consolidation:** `consolidate_preferences(current_bullets, feedback)` is a text-only Qwen call that forces **English bullets**, parses only lines starting with `-`/`*`/`•` (never promotes prose), keeps at most 7 bullets, and returns `current_bullets` unchanged on any failure.
 
 ---
@@ -292,7 +292,7 @@ X = [dino_visual_score, qwen_score,
 * Layer-1 (`dino_visual_score`) enters the training matrix as an **OUT-OF-FOLD** value (`visual_preference.cross_fitted_values`): the Ridge probe is fit on exactly the rows the head trains on, so its in-sample output is a near-perfect predictor of `user_score`; training on it hands XGBoost all its gain from one column and starves the other 17 features. Same principle for `bath_model_score` (bathroom probe cross-fitted values).
 * `log_days_on_market` is a snapshot taken at ingest (`ingestion.normalize_listing` → `parse_days_on_market` in stdlib-only `src/refresh_age.py`); **-1.0 is the "never parsed" sentinel** and is distinct from 0.0 (brand new). `price_per_ping` and `floor_num` use **-1.0 sentinels** when unknown (a fake 0.0 would sit inside the real distributions). `bath_model_score` enters via `normalize_bath` (1-5 → /5); 0.0 covers both "detection confirmed no bathroom" and "no evidence at all".
 * **Identity stamps & staleness:** the head is stamped with `feature_version="2"`, `feature_names_sha`, `feature_width`, the Layer-1 probe's `train_id`/`alpha`/`n_trained`, and the bathroom probe's `train_id`/`n_trained`; `dino_probe.npz` / `bathroom_probe.npz` carry their own `alpha`/`n_trained`/`train_id`. `_head_is_stale` retrains on **any** disagreement (including a restored head/probe pair from different generations, so they can never be served mismatched). A head stamped *without* a bathroom-probe identity stays fresh — no endless retrain loop while bathroom labels are below `BATH_PROBE_MIN_RATED`.
-* **Collapse guards:** `check_score_health(conn)` is a read-only guard run after each stored/duplicate listing in incoming mode (`_MIN_COLLAPSE_SAMPLES=20`, `_MIN_SCORE_SPREAD=0.05`, `_MIN_SCORE_DISTINCT_RATIO=0.10`, `_MIN_COLLAPSE_STD=1e-12`); `rate.py`'s rescore path carries its own guard (≥10 rated rows and |mean(user_score) − mean(predicted_score)| > 1.5 → warn "possible degenerate probe").
+* **Collapse guards:** `check_score_health(conn)` is a read-only guard run **once per incoming run** (after the vision loop, gated on any listing stored or duplicated this run) (`_MIN_COLLAPSE_SAMPLES=20`, `_MIN_SCORE_SPREAD=0.05`, `_MIN_SCORE_DISTINCT_RATIO=0.10`, `_MIN_COLLAPSE_STD=1e-12`); `rate.py`'s rescore path carries its own guard (≥10 rated rows that also carry a predicted_score, and |mean(user_score) − mean(predicted_score)| > 1.5 → warn "possible degenerate probe").
 * The raw 768-dim embedding is never concatenated into the XGBoost vector; every stage fails soft (probe/model load failures fall back to the liked centroid / Qwen score; `predict_score` catches all exceptions → `(qwen_direct, 'qwen')`).
 
 ---
@@ -305,9 +305,9 @@ X = [dino_visual_score, qwen_score,
 * Body: one-line summary, then `NT${price}/mo | Rating {score:.2f}/5 (XGBoost|vision) | heuristic {n}/100 | posted {age}`, then `⚠️ {warnings joined by " | "}` (or "No major issues"), then the 591 URL.
 * **All user-facing text is English.** Legacy Chinese DB rows are translated through the fixed `notifier._WARN_EN` table; `_posted_en` renders 591 relative-age text (`N 分鐘/小時/天/週前`, `M月D日`) in English.
 * **Headers are ASCII/latin-1-safe** via `_header_safe` (ntfy rejects non-latin-1 header bytes): the title is `Apartment Match ({score:.2f}/5 ...)` — score rendered with 2 decimals, never `★`.
-* Proxy routing: `_post(message, headers, proxy=...)` — ntfy.sh is blocked from the GPU server directly, so alerts ride the PC devtunnel when `PROXY_URL` is set and reachable; `PROXY_SSL_VERIFY=1` re-enables TLS verification (devtunnel MITMs otherwise).
+* Proxy routing: `_post(message, headers, proxy=...)` — ntfy.sh is blocked from the GPU server directly, so alerts ride the PC devtunnel when `PROXY_URL` is set and reachable; tunnel-first, then direct fallback, best-effort `False` when both fail. ntfy POSTs pass **no** `verify=` — CA verification is always on — so a devtunnel MITM cert fails TLS and the alert falls through to direct egress; `PROXY_SSL_VERIFY=1` governs only the image fetches (`src/utils/image_queue.py`) and the proxy/rank probes, not ntfy.
 
-**Proxy-request alerts** — `send_proxy_request_alert(pending_count, proxy=None) -> bool`: when an incoming-mode run finds the proxy/network unavailable, it asks the user to power on the PC and start the devtunnel (port 8999) so queued listing images can be fetched (`Priority: high`). Anti-spam: fires at most once per pending batch via the `text_only_notified` flag, which is reset when images complete.
+**Proxy-request alerts** — `send_proxy_request_alert(pending_count, proxy=None) -> bool`: when an incoming-mode run finds the proxy/network unavailable, it asks the user to power on the PC and start the devtunnel (port 8999) so queued listing images can be fetched (`Priority: high`). Anti-spam: fires at most once per pending batch via the `text_only_notified` flag, which is re-armed only when a CHANGED payload is re-ingested (Phase 1 calls `database.reset_text_only_notified`; unchanged payloads are skipped via `relay_state`/`payload_sha256`).
 
 ---
 
@@ -319,7 +319,7 @@ Users enter partner ratings and text comments through a thin CLI; **all DB acces
 * **Validation:** `--bathroom` defaults to **None** (not 3.0). Ratings must be finite and within [1.0, 5.0] or the process exits 2 (argparse `type=float` happily accepts `nan`/`inf`, so validation lives in `_validate_rating`).
 * **Write:** `database.rate_listing(conn, listing_id, score, bathroom=None, comment="")` sets `user_rated=1`, `user_score`, `user_comments`, and `bathroom_score=COALESCE(?, bathroom_score)` — a re-rating with no `--bathroom` **preserves the prior label**, and a first rating without one leaves it NULL (a fabricated default would poison probe training).
 * **Feedback → prompt:** a non-empty comment triggers `dynamic_prompt.update_preferences` (Qwen consolidation into ≤7 English bullets, Component 3).
-* **Retrain + rescore:** when `database.get_rating_count(conn) >= RATED_THRESHOLD` (20), `scoring.train_and_save(conn)` retrains the XGBoost head **and** the Layer-1 probe (bathroom probe cross-fit values included), then `scoring.score_all_unrated(conn)` rescores the entire unrated backlog with the new head. A fail-soft collapse guard warns when the rated mean and predicted mean diverge by more than 1.5 over ≥10 rated rows ("possible degenerate probe; inspect models/").
+* **Retrain + rescore:** when `database.get_rating_count(conn) > RATED_THRESHOLD` (20 — strictly past, matching the `<=` qwen-fallback gate in `scoring.predict_score`), `scoring.train_and_save(conn)` retrains the XGBoost head **and** the Layer-1 probe (bathroom probe cross-fit values included), then `scoring.score_all_unrated(conn)` rescores the entire unrated backlog with the new head. A fail-soft collapse guard compares the human-rated mean against the predicted mean over ≥10 rated rows **that also carry a `predicted_score`** (rows rated before any scoring run have NULL `predicted_score` and are excluded — coercing them to 0.0 would fabricate divergence), warning when they diverge by more than 1.5 ("possible degenerate probe; inspect models/").
 * **Rating comments triage** (which feedback is deterministic code vs. dynamic prompt) is documented in `docs/feedback-triage.md`; triage happens in-chat, not in `rate.py`.
 
 ---
@@ -400,7 +400,7 @@ rent591-scout/
 * **Phase 1 — text-only (always runs):** consume `data/incoming/` payloads. Per-payload `relay_state`/`payload_sha256` skip; hard filters; liveness probe from the payload (no network); image rows staged under `data/incoming/images/` and gated by `_valid_webp`; `image_status` set to `pending`/`completed`/`failed`/`skipped`; `replace_images(preserve_labels=True)`; `mark_relay_processed`. Listings without usable images stay `pending` (never crash).
 * **Phase 2 — images:** proxy mode when `PROXY_URL` is set (`proxy_check.is_proxy_available`), otherwise direct egress (`proxy_check.network_available`). Online → `image_queue.process_pending_images` drains the queue and runs `finalize_listing` on completed listings; offline → `send_proxy_request_alert` once (`text_only_notified` anti-spam) and listings stay `pending`.
 * **Self-heal:** `database.get_completed_unscored` re-feeds stored listings whose images completed later, so text-only listings still get the full vision pipeline.
-* **Health:** after each stored/duplicate listing, `scoring.check_score_health(conn)` runs the read-only collapse guard.
+* **Health:** once per run -- after the vision loop, gated on any stored/duplicate listing -- `scoring.check_score_health(conn)` runs the read-only collapse guard.
 
 ### CI & relay
 

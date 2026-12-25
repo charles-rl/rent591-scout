@@ -12,6 +12,11 @@ existing orthogonal-`_axis` fixtures cannot catch this: perfectly-separated cent
 are recoverable even by a near-zero-weight probe.
 """
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -35,7 +40,7 @@ def _overlapping(rng, positive: bool, dim: int, noise: float = 0.4) -> np.ndarra
     below assert the properties, not fixed MAEs).
     """
     base = np.zeros(dim, dtype=np.float32)
-    base[rng.integers(0, 60, size=6)] = 1.0            # shared by both classes
+    base[rng.integers(0, 60, size=6)] = 1.0  # shared by both classes
     signal = rng.integers(60, 120, size=16) if positive else rng.integers(120, 180, size=16)
     base[signal] = 1.0
     return _unit(base + rng.standard_normal(dim).astype(np.float32) * noise)
@@ -76,7 +81,8 @@ def test_dino_probe_alpha_is_in_the_usable_band():
     Historical defaults: PROBE_ALPHA=10.0 (collapsed), ALPHA_HEAVY=100.0 (collapsed).
     """
     assert 0.001 <= vp.PROBE_ALPHA <= 0.1, (
-        f"PROBE_ALPHA={vp.PROBE_ALPHA} collapses the probe; keep it in [0.001, 0.1]")
+        f"PROBE_ALPHA={vp.PROBE_ALPHA} collapses the probe; keep it in [0.001, 0.1]"
+    )
 
 
 def test_dino_probe_beats_constant_baseline_loo():
@@ -90,8 +96,7 @@ def test_dino_probe_output_spread_is_not_collapsed():
     X, y = _dino_dataset()
     w, b = vp.train_probe(X, y)
     preds = np.clip(X @ w + b, 0.0, 1.0)
-    assert float(preds.std()) > 0.05, (
-        f"dino probe output std {preds.std():.4f} is effectively constant")
+    assert float(preds.std()) > 0.05, f"dino probe output std {preds.std():.4f} is effectively constant"
 
 
 def test_dino_probe_loo_degrades_at_the_old_collapsed_alpha(monkeypatch):
@@ -123,10 +128,10 @@ def test_dino_probe_loo_degrades_at_the_old_collapsed_alpha(monkeypatch):
 
     assert good_std > 0.05, f"alpha=0.01 output must carry real spread, got {good_std:.4f}"
     assert bad_std < 0.25 * good_std, (
-        f"alpha=10 (std {bad_std:.4f}) must collapse relative to alpha=0.01 (std {good_std:.4f})")
+        f"alpha=10 (std {bad_std:.4f}) must collapse relative to alpha=0.01 (std {good_std:.4f})"
+    )
     assert good_loo < base, f"alpha=0.01 LOO-MAE {good_loo:.4f} must beat the constant {base:.4f}"
-    assert bad_loo > base, (
-        f"alpha=10 LOO-MAE {bad_loo:.4f} must fail even the constant baseline {base:.4f}")
+    assert bad_loo > base, f"alpha=10 LOO-MAE {bad_loo:.4f} must fail even the constant baseline {base:.4f}"
 
 
 # --------------------------------------------------------------------------- bathroom probe
@@ -135,7 +140,8 @@ def test_dino_probe_loo_degrades_at_the_old_collapsed_alpha(monkeypatch):
 def test_bathroom_probe_alphas_are_in_the_usable_band():
     assert 0.001 <= bathroom_probe.ALPHA_SOFT <= bathroom_probe.ALPHA_HEAVY <= 0.5, (
         f"ALPHA_SOFT={bathroom_probe.ALPHA_SOFT} / ALPHA_HEAVY={bathroom_probe.ALPHA_HEAVY} "
-        "collapse the probe; keep both in [0.001, 0.5] with heavy >= soft")
+        "collapse the probe; keep both in [0.001, 0.5] with heavy >= soft"
+    )
 
 
 def _bath_dataset(n: int = 36, seed: int = 7):
@@ -158,8 +164,7 @@ def _bath_predict_01(v, w, b):
 def test_bathroom_probe_beats_constant_baseline_loo():
     X, y = _bath_dataset()
     alpha = bathroom_probe.alpha_for(X.shape[0])  # ALPHA_SOFT (n=36 > SOFT_N)
-    loo = _loo_mae(lambda a, t: bathroom_probe._ridge_fit(a, t, alpha),
-                   _bath_predict_01, X, y)
+    loo = _loo_mae(lambda a, t: bathroom_probe._ridge_fit(a, t, alpha), _bath_predict_01, X, y)
     base = _constant_mae(y)
     assert loo < base, f"bathroom probe LOO-MAE {loo:.4f} >= constant baseline {base:.4f}"
 
@@ -168,8 +173,7 @@ def test_bathroom_probe_output_spread_is_not_collapsed():
     X, y = _bath_dataset()
     w, b = bathroom_probe._ridge_fit(X, y, bathroom_probe.alpha_for(X.shape[0]))
     raw = X @ w + b
-    assert float(raw.std()) > 0.05, (
-        f"bathroom probe output std {raw.std():.4f} is effectively constant")
+    assert float(raw.std()) > 0.05, f"bathroom probe output std {raw.std():.4f} is effectively constant"
 
 
 def test_bathroom_probe_output_collapses_at_the_old_heavy_alpha(monkeypatch):
@@ -180,8 +184,7 @@ def test_bathroom_probe_output_collapses_at_the_old_heavy_alpha(monkeypatch):
     w_good, b_good = bathroom_probe._ridge_fit(X, y, bathroom_probe.ALPHA_HEAVY)
     w_bad, b_bad = bathroom_probe._ridge_fit(X, y, 100.0)
     assert float((X @ w_good + b_good).std()) > 0.05
-    assert float((X @ w_bad + b_bad).std()) < 0.02, (
-        "alpha=100 must collapse the bathroom probe output")
+    assert float((X @ w_bad + b_bad).std()) < 0.02, "alpha=100 must collapse the bathroom probe output"
 
 
 # --------------------------------------------------------------------------- gate behavior
@@ -197,8 +200,12 @@ def test_is_degenerate_true_below_min_rated(tmp_path, monkeypatch):
     # before it ever reaches the min-rated branch, so without this file the test
     # was a duplicate of test_is_degenerate_true_when_probe_absent.
     probe_path = tmp_path / "small.npz"
-    np.savez(probe_path, weights=np.zeros(vp.EMBED_DIM, dtype=np.float32),
-             bias=np.float32(0.5), n_trained=np.int32(50))
+    np.savez(
+        probe_path,
+        weights=np.zeros(vp.EMBED_DIM, dtype=np.float32),
+        bias=np.float32(0.5),
+        n_trained=np.int32(50),
+    )
     monkeypatch.setattr(bathroom_probe, "PROBE_PATH", probe_path)
     conn = database.connect(tmp_path / "few.db")
     database.upsert_listing(conn, {"listing_id": "L0", "title": "L0", "price": 12000})
@@ -222,17 +229,101 @@ def test_is_degenerate_false_on_a_healthy_probe(tmp_path, monkeypatch):
         is_bath = i % 2 == 0
         database.upsert_listing(conn, {"listing_id": lid, "title": lid, "price": 12000})
         database.rate_listing(conn, lid, 4.0, 5.0 if is_bath else 1.0)
-        vec = _unit(np.asarray(good if is_bath else bad, dtype=np.float32)
-                    + rng.standard_normal(vp.EMBED_DIM).astype(np.float32) * 0.05)
+        vec = _unit(
+            np.asarray(good if is_bath else bad, dtype=np.float32)
+            + rng.standard_normal(vp.EMBED_DIM).astype(np.float32) * 0.05
+        )
         # Every listing needs an is_bathroom=1 photo: get_bath_rated_samples counts
         # only those, so labelling just one class would leave a constant y and the
         # probe would collapse for a reason unrelated to the gate under test.
-        database.replace_images(conn, lid, [{
-            "ordinal": 0, "image_path": f"/p/{lid}_0", "is_bathroom": 1,
-            "dino_embedding": vec.tobytes(),
-        }])
+        database.replace_images(
+            conn,
+            lid,
+            [
+                {
+                    "ordinal": 0,
+                    "image_path": f"/p/{lid}_0",
+                    "is_bathroom": 1,
+                    "dino_embedding": vec.tobytes(),
+                }
+            ],
+        )
     _w, _b, n = bathroom_probe.train_and_save(conn)
     assert n >= bathroom_probe.MIN_BATH_RATED
+    assert bathroom_probe.is_degenerate(conn) is False
+    conn.close()
+
+
+def _seed_bath_plane(conn, cosines: list[float]) -> None:
+    """One rated listing per cosine, each with a single is_bathroom=1 photo whose
+    embedding is a unit vector at angle acos(c) from dim 0 (deterministic, no rng:
+    the gate under test must not depend on noise)."""
+    for i, c in enumerate(cosines):
+        lid = f"CP{i}"
+        vec = np.zeros(vp.EMBED_DIM, dtype=np.float32)
+        vec[0] = c
+        vec[1] = (1.0 - c * c) ** 0.5
+        database.upsert_listing(conn, {"listing_id": lid, "title": lid, "price": 12000})
+        database.rate_listing(conn, lid, 4.0, 5.0)
+        database.replace_images(
+            conn,
+            lid,
+            [
+                {
+                    "ordinal": 0,
+                    "image_path": f"/p/{lid}_0",
+                    "is_bathroom": 1,
+                    "dino_embedding": vec.tobytes(),
+                }
+            ],
+        )
+
+
+def _save_raw_probe(weights: np.ndarray, bias: float) -> None:
+    np.savez(
+        bathroom_probe.PROBE_PATH,
+        weights=weights.astype(np.float32),
+        bias=np.float32(bias),
+        n_trained=np.int32(bathroom_probe.MIN_BATH_RATED),
+    )
+
+
+def test_is_degenerate_gates_on_the_clipped_scale(tmp_path, monkeypatch):
+    """Raw std is not what gets served: probe_value maps raw -> clip(raw,0,1)*4+1,
+    so raw outputs all above 1.0 serve a CONSTANT 5.0 even when the raw std passes
+    the old gate. The guard must measure the clipped spread -- same class of fix
+    as scoring._warn_if_collapsed measuring the persisted (clipped) values."""
+    monkeypatch.setattr(bathroom_probe, "PROBE_PATH", tmp_path / "clip.npz")
+    conn = database.connect(tmp_path / "clip.db")
+    _seed_bath_plane(conn, [0.2, 0.4, 0.6, 0.8] * 3)
+    w = np.zeros(vp.EMBED_DIM, dtype=np.float32)
+    w[0] = 2.0
+    _save_raw_probe(w, 3.5)
+    X, _y, n = bathroom_probe.training_data(conn)
+    raw = X @ w + 3.5
+    assert n >= bathroom_probe.MIN_BATH_RATED
+    assert float(raw.min()) > 1.0 and float(raw.std()) >= 0.05, (
+        "precondition: the OLD raw-spread gate must call this probe healthy"
+    )
+    served = [bathroom_probe.probe_value(X[i], w, 3.5) for i in range(n)]
+    assert all(v == 5.0 for v in served), "every pooled vector serves a constant 5.0"
+    assert bathroom_probe.is_degenerate(conn) is True
+    conn.close()
+
+
+def test_is_degenerate_false_when_clipped_outputs_keep_spread(tmp_path, monkeypatch):
+    """Healthy case: raw outputs inside [0,1] with real spread -- the clip is a
+    no-op, so the stricter (clipped) gate must still let the hint through."""
+    monkeypatch.setattr(bathroom_probe, "PROBE_PATH", tmp_path / "healthy_clip.npz")
+    conn = database.connect(tmp_path / "healthy_clip.db")
+    _seed_bath_plane(conn, [0.2, 0.4, 0.6, 0.8] * 3)
+    w = np.zeros(vp.EMBED_DIM, dtype=np.float32)
+    w[0] = 0.4
+    _save_raw_probe(w, 0.5)
+    X, _y, n = bathroom_probe.training_data(conn)
+    raw = X @ w + 0.5
+    assert n >= bathroom_probe.MIN_BATH_RATED
+    assert float(raw.max()) <= 1.0 and float(raw.std()) >= 0.05
     assert bathroom_probe.is_degenerate(conn) is False
     conn.close()
 
@@ -272,12 +363,14 @@ def _seed_memorisable(conn, n=27, seed=3):
     rng = np.random.default_rng(seed)
     for i in range(n):
         good = i % 2 == 0
-        vec = _unit(_overlapping(rng, good, vp.EMBED_DIM)
-                    + rng.standard_normal(vp.EMBED_DIM).astype(np.float32) * 0.05)
+        vec = _unit(
+            _overlapping(rng, good, vp.EMBED_DIM)
+            + rng.standard_normal(vp.EMBED_DIM).astype(np.float32) * 0.05
+        )
         lid = f"L{i}"
-        database.upsert_listing(conn, {
-            "listing_id": lid, "title": lid,
-            "dino_embedding": vec.astype(np.float32).tobytes()})
+        database.upsert_listing(
+            conn, {"listing_id": lid, "title": lid, "dino_embedding": vec.astype(np.float32).tobytes()}
+        )
         database.rate_listing(conn, lid, 5.0 if good else 1.0)
     return database.get_rated_samples(conn)
 
@@ -300,14 +393,15 @@ def test_cross_fitted_values_are_less_leaky_than_in_sample(tmp_path):
     corr_in = abs(np.corrcoef(np.clip(X @ w + b, 0, 1), y)[0, 1])
     corr_cf = abs(np.corrcoef(cf, y)[0, 1])
     assert corr_in > 0.99, f"expected in-sample memorization, got corr {corr_in:.3f}"
-    assert corr_cf < corr_in, (
-        f"cross-fitted corr {corr_cf:.3f} should be below in-sample {corr_in:.3f}")
+    assert corr_cf < corr_in, f"cross-fitted corr {corr_cf:.3f} should be below in-sample {corr_in:.3f}"
     conn.close()
 
 
 def test_cross_fitted_values_none_when_too_few_rows():
-    fake = [{"dino_embedding": np.zeros(vp.EMBED_DIM, dtype=np.float32).tobytes(),
-             "user_score": 3.0} for _ in range(2)]
+    fake = [
+        {"dino_embedding": np.zeros(vp.EMBED_DIM, dtype=np.float32).tobytes(), "user_score": 3.0}
+        for _ in range(2)
+    ]
     assert vp.cross_fitted_values(fake) is None
 
 
@@ -315,7 +409,7 @@ def test_cross_fitted_values_nan_for_rows_without_embeddings(tmp_path):
     conn = database.connect(tmp_path / "nan.db")
     rows = _seed_memorisable(conn, n=6)
     rows = list(rows)
-    rows[0] = {"dino_embedding": None, "user_score": 3.0}   # no usable embedding
+    rows[0] = {"dino_embedding": None, "user_score": 3.0}  # no usable embedding
     cf = vp.cross_fitted_values(rows)
     assert cf is not None
     assert np.isnan(cf[0]), "row without an embedding must be NaN so callers fall back"
@@ -352,8 +446,9 @@ def test_train_and_save_spreads_importance_beyond_dino(tmp_path, monkeypatch):
             good = i % 2 == 0
             price = 13000.0 + (600.0 if good else -600.0) + float(rng.normal(0.0, 500.0))
             area = 12.0 + (1.5 if good else -1.5) + float(rng.normal(0.0, 2.0))
-            conn.execute("UPDATE listings SET price=?, area=? WHERE listing_id=?",
-                         (price, area, r["listing_id"]))
+            conn.execute(
+                "UPDATE listings SET price=?, area=? WHERE listing_id=?", (price, area, r["listing_id"])
+            )
         conn.commit()
         return conn
 
@@ -375,12 +470,14 @@ def test_train_and_save_spreads_importance_beyond_dino(tmp_path, monkeypatch):
     # on it -- this is the collapse the fix exists to prevent.
     assert dino_in > 0.5, (
         f"leaky control did not reproduce the collapse (dino gain {dino_in:.3f}); "
-        "the differential below would be meaningless")
+        "the differential below would be meaningless"
+    )
     # Cross-fitted: the head cannot memorize through dino_visual_score any more.
     assert dino_cf < 0.80, f"cross-fitted head still leans on dino_visual_score ({dino_cf:.3f})"
     assert dino_in - dino_cf > 0.15, (
         f"cross-fitting moved only {dino_in - dino_cf:.3f} of gain off the Layer-1 "
-        f"column (in-sample {dino_in:.3f} vs cross-fit {dino_cf:.3f})")
+        f"column (in-sample {dino_in:.3f} vs cross-fit {dino_cf:.3f})"
+    )
     conn_cf.close()
     conn_in.close()
 
@@ -421,9 +518,9 @@ def test_fit_probe_trains_despite_a_row_without_an_embedding(tmp_path):
     fresh = list(database.get_rated_samples(conn))
     assert sum(1 for r in fresh if not r["dino_embedding"]) == 1
 
-    w, _b = vp.fit_probe(conn)         # must not raise
+    w, _b = vp.fit_probe(conn)  # must not raise
     assert w.shape == (vp.EMBED_DIM,)
-    X, y = vp.probe_dataset(fresh)     # X and y must be the same length
+    X, y = vp.probe_dataset(fresh)  # X and y must be the same length
     assert X.shape[0] == y.shape[0] == 7
     conn.close()
 
@@ -441,9 +538,11 @@ def test_train_and_save_warns_when_cross_fit_is_unavailable(tmp_path, monkeypatc
     with caplog.at_level("WARNING", logger="src.scoring"):
         scoring.train_and_save(conn)
     assert any("IN-SAMPLE" in r.message for r in caplog.records), (
-        "expected an explicit leak-regression warning; the fallback is currently silent")
+        "expected an explicit leak-regression warning; the fallback is currently silent"
+    )
 
     import xgboost as xgb
+
     m = xgb.XGBRegressor()
     m.load_model(str(scoring.MODEL_PATH))
     assert m.get_booster().attributes().get("basis") == "in-sample"
@@ -486,6 +585,7 @@ def test_head_is_stale_when_the_probe_is_replaced(tmp_path, monkeypatch):
     scoring.train_and_save(conn)
 
     import xgboost as xgb
+
     m = xgb.XGBRegressor()
     m.load_model(str(scoring.MODEL_PATH))
     assert scoring._head_is_stale(m, conn) is False
@@ -538,7 +638,7 @@ def test_check_score_health_never_rewrites_models(tmp_path, monkeypatch):
     monkeypatch.setattr(scoring, "RATED_THRESHOLD", 5)
     conn = database.connect(tmp_path / "health.db")
     _seed_memorisable(conn, n=30, seed=9)
-    scoring.check_score_health(conn)           # no head exists -> must not train one
+    scoring.check_score_health(conn)  # no head exists -> must not train one
     assert not scoring.MODEL_PATH.exists(), "check_score_health wrote a model"
     assert not vp.PROBE_PATH.exists(), "check_score_health wrote a probe"
     conn.close()
@@ -554,9 +654,53 @@ def test_cross_fitted_values_none_when_embeddings_have_no_variance(tmp_path):
     same = _unit(np.arange(vp.EMBED_DIM, dtype=np.float32) + 1.0)
     for i in range(10):
         lid = f"D{i}"
-        database.upsert_listing(conn, {
-            "listing_id": lid, "title": lid,
-            "dino_embedding": same.astype(np.float32).tobytes()})
+        database.upsert_listing(
+            conn, {"listing_id": lid, "title": lid, "dino_embedding": same.astype(np.float32).tobytes()}
+        )
         database.rate_listing(conn, lid, 5.0 if i % 2 == 0 else 1.0)
     assert vp.cross_fitted_values(database.get_rated_samples(conn)) is None
     conn.close()
+
+
+# --------------------------------------------------------------------------- alpha import guards
+
+
+def _run_import_subprocess(code: str, env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
+    """Import `code` in a fresh interpreter with a COPY of os.environ (never
+    mutated) plus env_overrides; cwd=repo root so `import src.*` resolves."""
+    env = {k: v for k, v in os.environ.items() if k not in env_overrides}
+    env.update(env_overrides)
+    env.setdefault("HF_HUB_OFFLINE", "1")
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+    )
+
+
+@pytest.mark.parametrize(
+    "module_name, env_var, value",
+    [
+        ("src.bathroom_probe", "BATH_PROBE_ALPHA_HEAVY", "0"),
+        ("src.bathroom_probe", "BATH_PROBE_ALPHA_SOFT", "0"),
+        ("src.bathroom_probe", "BATH_PROBE_ALPHA_HEAVY", "-0.5"),
+        ("src.visual_preference", "DINO_PROBE_ALPHA", "0"),
+    ],
+)
+def test_nonpositive_alpha_raises_at_import(module_name, env_var, value):
+    """A zero/negative alpha makes the ridge system exactly singular and LAPACK
+    returns garbage rather than raising, so the import-time ValueError is the
+    ONLY guard (AGENTS.md) -- it must fire in a clean interpreter too."""
+    r = _run_import_subprocess(f"import {module_name}", {env_var: value})
+    assert r.returncode != 0, "non-positive alpha must not import"
+    assert "ValueError" in r.stderr and "must be > 0" in r.stderr, r.stderr
+
+
+def test_probe_modules_import_cleanly_under_default_env():
+    """The guard must not fire on the shipped defaults."""
+    for mod in ("src.bathroom_probe", "src.visual_preference"):
+        r = _run_import_subprocess(f"import {mod}", {})
+        assert r.returncode == 0, r.stderr

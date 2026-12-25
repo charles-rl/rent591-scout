@@ -239,6 +239,13 @@ def is_degenerate(conn, min_spread: float = 0.05) -> bool:
     the value can even read as mild positive evidence), so callers use this to gate
     the hint. Conservative: an absent probe or too few labels both count as
     degenerate, so the hint is withheld rather than sent as noise.
+
+    The spread is measured on the CLIPPED output because that is what gets served:
+    `probe_value` maps raw -> clip(raw, 0, 1) * 4 + 1, so a probe whose raw outputs
+    all sit above 1.0 can carry raw std >= min_spread yet serve a constant 5.0.
+    Clipping only ever reduces spread, so gating on the clipped scale is strictly
+    more conservative -- fewer false "healthy" verdicts (same class of fix as
+    scoring._warn_if_collapsed measuring the persisted clipped values).
     """
     probe = load_probe()
     if probe is None:
@@ -247,7 +254,7 @@ def is_degenerate(conn, min_spread: float = 0.05) -> bool:
     if n < MIN_BATH_RATED:
         return True
     w, b = probe[0], probe[1]
-    return float(np.std(X @ w + b)) < min_spread
+    return float(np.std(np.clip(X @ w + b, 0.0, 1.0))) < min_spread
 
 
 def load_probe() -> tuple[np.ndarray, float, int] | None:

@@ -245,6 +245,20 @@ def test_parse_floor_number():
     assert scoring.parse_floor_number("整棟") == -1.0
 
 
+def test_parse_floor_number_keeps_numeric_sign():
+    """A numeric passthrough must not drop its sign: numeric -2 is a basement,
+    not floor 2 (the old `\\d+` search read str(-2) as +2). Text carrying a
+    leading minus and decimals parse the same way, and the leftmost match still
+    wins on compound strings like '1-2樓'."""
+    assert scoring.parse_floor_number(-2) == -2.0
+    assert scoring.parse_floor_number("-2樓") == -2.0
+    assert scoring.parse_floor_number(-0.5) == -0.5
+    assert scoring.parse_floor_number("-0.5") == -0.5
+    # Positive numeric passthrough keeps working.
+    assert scoring.parse_floor_number(3) == 3.0
+    assert scoring.parse_floor_number("1-2樓") == 1.0
+
+
 def test_no_pets_detected_from_facilities_and_wording():
     assert "NO_PETS" in scoring.heuristic_penalties({"facilities": ["不可養寵物"]})
     assert "NO_PETS" in scoring.heuristic_penalties({"description": "為維護品質不可養寵物和吸煙"})

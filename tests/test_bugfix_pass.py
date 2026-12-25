@@ -5,6 +5,7 @@ baseline, and the runtime/parsing guards). Offline, temp DBs, hermetic model pat
 
 import logging
 import sys
+import types
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ import rate
 from src import (
     bathroom_probe,
     database,
+    dynamic_prompt,
     ingestion,
     scoring,
     vision_llm,
@@ -110,6 +112,114 @@ def test_rate_cli_rejects_out_of_range(tmp_path, monkeypatch):
             rate.main()
         assert exc.value.code == 2
     assert _row(db_path, "1")[1] is None, "invalid ratings must never reach the DB"
+
+
+def _seed_guard_rows(conn, scored: list[tuple[float, float | None]], null_pred: int, target: str) -> None:
+    """Seed the collapse guard: `scored` = (user_score, predicted_score) rated
+    rows, plus `null_pred` rated rows with predicted_score NULL (rated before
+    any scoring run ever wrote one), plus one UNRATED row for rate.main() to rate."""
+    i = 0
+    for user_score, predicted in scored:
+        lid = f"G{i}"
+        i += 1
+        database.upsert_listing(
+            conn, {"listing_id": lid, "title": lid, "price": 12000, "predicted_score": predicted}
+        )
+        database.rate_listing(conn, lid, user_score)
+    for _j in range(null_pred):
+        lid = f"G{i}"
+        i += 1
+        database.upsert_listing(conn, {"listing_id": lid, "title": lid, "price": 12000})
+        database.rate_listing(conn, lid, 4.0)
+    database.upsert_listing(conn, {"listing_id": target, "title": target, "price": 12000})
+
+
+def test_rate_collapse_guard_ignores_rated_rows_without_predictions(tmp_path, monkeypatch, caplog):
+    """Rows rated before any scoring run carry predicted_score NULL. The old guard
+    coerced those to 0.0, so |human - predicted| exploded and fired a SPURIOUS
+    'degenerate probe' warning on a perfectly healthy head. The guard must
+    compare means over rated rows that actually HAVE predictions."""
+    db_path = tmp_path / "guard.db"
+    conn = database.connect(db_path)
+    _seed_guard_rows(conn, [(4.0, 4.0)] * 12, null_pred=10, target="GUARD")
+    conn.close()
+    monkeypatch.setattr(database, "connect", lambda *a, **k: _orig_connect(db_path))
+    monkeypatch.setattr(scoring, "train_and_save", lambda conn: None)
+    monkeypatch.setattr(scoring, "score_all_unrated", lambda conn: 0)
+    monkeypatch.setattr(sys, "argv", ["rate.py", "--id", "GUARD", "--score", "4"])
+    caplog.set_level(logging.WARNING, logger="rate")
+    rate.main()
+    assert "degenerate" not in caplog.text, "NULL predictions fabricated divergence: " + caplog.text
+
+
+def test_rate_collapse_guard_still_fires_on_real_divergence(tmp_path, monkeypatch, caplog):
+    """The guard's false-negative direction stays covered: 15 scored rows at
+    predicted 1.0 vs human 4.0 diverge by 3.0 > 1.5 and must warn even with 7
+    NULL-prediction rated rows present (excluded from the means, not averaged in)."""
+    db_path = tmp_path / "guard2.db"
+    conn = database.connect(db_path)
+    _seed_guard_rows(conn, [(4.0, 1.0)] * 15, null_pred=7, target="GUARD")
+    conn.close()
+    monkeypatch.setattr(database, "connect", lambda *a, **k: _orig_connect(db_path))
+    monkeypatch.setattr(scoring, "train_and_save", lambda conn: None)
+    monkeypatch.setattr(scoring, "score_all_unrated", lambda conn: 0)
+    monkeypatch.setattr(sys, "argv", ["rate.py", "--id", "GUARD", "--score", "4"])
+    caplog.set_level(logging.WARNING, logger="rate")
+    rate.main()
+    assert "possible degenerate probe" in caplog.text
+
+
+def test_rate_cli_unknown_listing_returns_1_without_side_effects(tmp_path, monkeypatch):
+    """rate.main() on a nonexistent id returns 1 (the UPDATE hit 0 rows) and must
+    NOT retrain the head or touch preferences: no model file may appear."""
+    db_path = tmp_path / "unknown.db"
+    database.connect(db_path).close()
+    monkeypatch.setattr(database, "connect", lambda *a, **k: _orig_connect(db_path))
+
+    def forbid(*a, **k):
+        raise AssertionError("retrain/preference side effects ran for an unknown listing")
+
+    monkeypatch.setattr(scoring, "train_and_save", forbid)
+    monkeypatch.setattr(dynamic_prompt, "update_preferences", forbid)
+    monkeypatch.setattr(sys, "argv", ["rate.py", "--id", "no-such-id", "--score", "4"])
+    assert rate.main() == 1
+    assert not scoring.MODEL_PATH.exists(), "unknown listing must not trigger a retrain"
+
+
+def test_retrain_fires_only_strictly_past_rated_threshold(tmp_path, monkeypatch):
+    """Boundary pin for rate.main()'s retrain trigger: predict_score serves qwen
+    while rated <= RATED_THRESHOLD and score_all_unrated matures at rated >
+    RATED_THRESHOLD, so a '>=' here would log "Retrained head" at exactly the
+    threshold while scoring still serves qwen -- silent drift nothing else catches.
+    At exactly RATED_THRESHOLD ratings: no retrain. One past: retrain + rescore."""
+    db_path = tmp_path / "boundary.db"
+    conn = _orig_connect(db_path)
+    for i in range(scoring.RATED_THRESHOLD - 1):
+        lid = f"BD{i}"
+        database.upsert_listing(conn, {"listing_id": lid, "title": lid, "price": 12000})
+        database.rate_listing(conn, lid, 4.0)
+    database.upsert_listing(conn, {"listing_id": "BDN", "title": "BDN", "price": 12000})
+    conn.close()
+    monkeypatch.setattr(database, "connect", lambda *a, **k: _orig_connect(db_path))
+    retrains = []
+    monkeypatch.setattr(scoring, "train_and_save", lambda conn: retrains.append(1))
+    monkeypatch.setattr(scoring, "score_all_unrated", lambda conn: 0)
+
+    # Count == RATED_THRESHOLD: qwen is still served -> must NOT retrain.
+    monkeypatch.setattr(sys, "argv", ["rate.py", "--id", "BDN", "--score", "4"])
+    assert rate.main() == 0
+    assert retrains == [], "exactly RATED_THRESHOLD must not retrain"
+
+    # Count > RATED_THRESHOLD: the head is now served -> retrain + rescore fire.
+    # "BDX" must stay outside the seeded BD0..BD(RATED_THRESHOLD-2) range: an
+    # upsert onto an already-rated id would ON CONFLICT-update that row and the
+    # rated count would not grow, silently defeating the boundary being pinned.
+    conn = _orig_connect(db_path)
+    database.upsert_listing(conn, {"listing_id": "BDX", "title": "BDX", "price": 12000})
+    conn.close()
+    monkeypatch.setattr(sys, "argv", ["rate.py", "--id", "BDX", "--score", "4"])
+    assert rate.main() == 0
+    assert retrains == [1], "one past RATED_THRESHOLD must retrain"
 
 
 def test_consolidate_preferences_never_promotes_prose(monkeypatch):
@@ -316,6 +426,84 @@ def test_head_stale_when_claimed_bath_probe_deleted(bath_rated_conn):
     assert scoring._head_is_stale(model, bath_rated_conn) is True
 
 
+def test_head_trains_on_out_of_fold_bath_column(bath_rated_conn, monkeypatch):
+    """The head's bath_model_score training column must be the CROSS-FITTED
+    (out-of-fold) value, not the stored in-sample bath_model_score: the probe is
+    fit on the very rows it labels, so stored values leak. Spy on the fit matrix
+    and feed a sentinel -- every row must carry normalize_bath(3.0)=0.6 (the
+    fixture's stored bath_model_score is NULL -> 0.0, so a leaked column would
+    read 0.0 and fail this assertion)."""
+    sentinel = {f"B{i}": 3.0 for i in range(12)}
+    monkeypatch.setattr(bathroom_probe, "cross_fitted_values", lambda conn: dict(sentinel))
+    captured: dict = {}
+    real_fit = xgb.XGBRegressor.fit
+
+    def spy_fit(self, X, y=None, **kw):
+        captured["X"] = np.asarray(X)
+        return real_fit(self, X, y, **kw)
+
+    monkeypatch.setattr(xgb.XGBRegressor, "fit", spy_fit)
+    scoring.train_and_save(bath_rated_conn)
+    X = captured["X"]
+    bath_col = X[:, scoring.FEATURE_NAMES.index("bath_model_score")]
+    assert bath_col.shape == (12,)
+    assert np.allclose(bath_col, 0.6), (
+        "head trained on stored/in-sample bath values instead of the "
+        f"cross-fitted sentinel; column={bath_col.tolist()}"
+    )
+
+
+def test_head_stale_when_bath_probe_stamped_but_head_unstamped(bath_rated_conn, monkeypatch):
+    """(bath branch of _head_is_stale) A head stamped WITHOUT a bath-probe
+    identity stays fresh while no bath probe exists on disk (no endless retrain
+    loop while labels are below BATH_PROBE_MIN_RATED), but becomes stale the
+    moment a stamped bath probe appears."""
+    real_bath_train = bathroom_probe.train_and_save
+
+    def unfit(conn):
+        raise RuntimeError("bath probe unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(bathroom_probe, "train_and_save", unfit)
+        scoring.train_and_save(bath_rated_conn)
+    model = _load_head()
+    attrs = model.get_booster().attributes() or {}
+    assert not attrs.get("bath_probe_train_id"), "head must have trained without a bath probe"
+    # No bath probe on disk either -> the un-stamped head is fresh (no retrain loop).
+    assert bathroom_probe.load_probe() is None
+    assert scoring._head_is_stale(model, bath_rated_conn) is False
+    # Now write a stamped bath probe: the head claims none -> stale.
+    real_bath_train(bath_rated_conn)
+    assert bathroom_probe.load_probe_meta() is not None
+    assert scoring._head_is_stale(model, bath_rated_conn) is True
+
+
+def test_head_stale_when_bath_probe_n_trained_mismatches(bath_rated_conn):
+    """(bath branch of _head_is_stale) Same train_id but a different n_trained
+    stamp: the probe was rewritten without a weight change (pathological), so
+    the head must retrain rather than serve a mismatched pair."""
+    scoring.train_and_save(bath_rated_conn)
+    model = _load_head()
+    assert scoring._head_is_stale(model, bath_rated_conn) is False
+    bath_meta = bathroom_probe.load_probe_meta()
+    assert bath_meta is not None
+    # Rewrite the npz keeping weights/bias/train_id but a different label count.
+    with np.load(bathroom_probe.PROBE_PATH) as data:
+        weights, bias = data["weights"], data["bias"]
+        alpha, train_id = float(data["alpha"]), str(data["train_id"])
+    np.savez(
+        bathroom_probe.PROBE_PATH,
+        weights=weights,
+        bias=bias,
+        n_trained=np.int32(bath_meta["n_trained"] + 1),
+        alpha=np.float64(alpha),
+        train_id=np.str_(train_id),
+    )
+    meta_after = bathroom_probe.load_probe_meta()
+    assert meta_after is not None and meta_after["train_id"] == train_id
+    assert scoring._head_is_stale(model, bath_rated_conn) is True
+
+
 # ---------------------------------------------------------------------------
 # A3: bathroom-priority VLM image selection
 # ---------------------------------------------------------------------------
@@ -388,6 +576,105 @@ def test_load_baseline_active_only(tmp_path):
     assert len(baseline["A"]) == 1
     full = main.load_baseline(conn, active_only=False)
     assert set(full) == {"A", "B", "C"}
+    conn.close()
+
+
+def test_finalize_listing_excludes_own_vectors_from_dedup_baseline(tmp_path, monkeypatch):
+    """A listing's own stored vectors must never match it: finalize_listing
+    filters its own id out of the baseline BEFORE find_duplicate, otherwise a
+    re-pushed listing would swallow itself as a duplicate of its own photos."""
+    conn = database.connect(tmp_path / "selfexcl.db")
+    vec = _unit(4, 0, 1)
+    captured: dict = {}
+
+    def fake_find(new_vecs, base, thr):
+        captured["baseline"] = base
+        return (False, None)
+
+    monkeypatch.setattr(main.deduplication, "embed_image_rows", lambda rows: {0: vec})
+    monkeypatch.setattr(main.deduplication, "find_duplicate", fake_find)
+    monkeypatch.setattr(main.bathroom_detect, "detect_flags", lambda paths, chunk=None: None)
+    # Vision fails -> finalize returns "failed" before any store; the baseline
+    # exclusion is observable regardless (it happens at the top of finalize).
+    monkeypatch.setattr(main.vision_llm, "analyze_listing", lambda l, r, b: None)
+    listing = {
+        "listing_id": "T1",
+        "title": "T1",
+        "price": 12000,
+        "description": "x",
+        "url": "http://x",
+        "is_active": 1,
+    }
+    rows = [{"ordinal": 0, "image_url": "uT1", "image_path": "/p/T1_0"}]
+    outcome = main.finalize_listing(conn, listing, rows, {"T1": [vec]}, "", False)
+    assert outcome == "failed"
+    assert captured["baseline"] == {}, "the listing's own id must be excluded from the baseline"
+    conn.close()
+
+
+def test_finalize_listing_same_run_twins_match_after_baseline_update(tmp_path, monkeypatch):
+    """Same-run twins: the baseline is snapshotted before the batch, so the
+    second identical listing only matches because finalize_listing adds the
+    first listing's vectors to the baseline AFTER storing it."""
+    conn = database.connect(tmp_path / "twins.db")
+    vec = _unit(4, 0, 1)
+    monkeypatch.setattr(main.deduplication, "embed_image_rows", lambda rows: {0: vec})
+    monkeypatch.setattr(main.bathroom_detect, "detect_flags", lambda paths, chunk=None: None)
+    monkeypatch.setattr(
+        main.vision_llm,
+        "analyze_listing",
+        lambda l, r, b: {"qwen_warnings": [], "vision_flags": {}, "qwen_direct_score": 3.0},
+    )
+    baseline: dict = {}
+
+    def run_one(lid):
+        listing = {
+            "listing_id": lid,
+            "title": lid,
+            "price": 12000,
+            "description": "x",
+            "url": "http://x",
+            "is_active": 1,
+        }
+        rows = [{"ordinal": 0, "image_url": f"u{lid}", "image_path": f"/p/{lid}_0"}]
+        return main.finalize_listing(conn, listing, rows, baseline, "", False)
+
+    assert run_one("TW1") == "stored"
+    assert "TW1" in baseline, "stored listing must join the baseline for same-run twins"
+    assert run_one("TW2") == "duplicate"
+    row = conn.execute("SELECT is_duplicate FROM listings WHERE listing_id='TW2'").fetchone()
+    assert int(row[0]) == 1
+    conn.close()
+
+
+def test_finalize_listing_duplicate_persists_flag_and_skips_vision(tmp_path, monkeypatch):
+    """A listing matching the stored baseline takes the duplicate short-circuit:
+    is_duplicate=1 is persisted (with the aggregated fingerprint) and the Qwen
+    vision pass -- including bathroom detection -- is NEVER run for it."""
+    conn = database.connect(tmp_path / "dupshort.db")
+    vec = _unit(4, 0, 1)
+    vision_calls: list[str] = []
+    monkeypatch.setattr(main.deduplication, "embed_image_rows", lambda rows: {0: vec})
+    monkeypatch.setattr(
+        main.vision_llm,
+        "analyze_listing",
+        lambda l, r, b: vision_calls.append(l["listing_id"]) or {},
+    )
+    listing = {
+        "listing_id": "DUP1",
+        "title": "DUP1",
+        "price": 12000,
+        "description": "x",
+        "url": "http://x",
+        "is_active": 1,
+    }
+    rows = [{"ordinal": 0, "image_url": "uDUP1", "image_path": "/p/DUP1_0"}]
+    outcome = main.finalize_listing(conn, listing, rows, {"OTHER": [vec]}, "", False)
+    assert outcome == "duplicate"
+    assert vision_calls == [], "the duplicate branch must skip the vision pass"
+    row = conn.execute("SELECT is_duplicate, dino_embedding FROM listings WHERE listing_id='DUP1'").fetchone()
+    assert int(row[0]) == 1
+    assert row[1] is not None, "duplicate branch persists the aggregated fingerprint"
     conn.close()
 
 
@@ -529,3 +816,82 @@ def test_warn_search_gate_conflicts(monkeypatch, caplog):
     monkeypatch.setenv("X591_KINDS", "電梯大樓")
     ingestion._warn_search_gate_conflicts()
     assert "does not match the accepted kinds" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# A6: scraper fallback teardown safety (DrissionPage faked via sys.modules)
+# ---------------------------------------------------------------------------
+
+
+def _fake_drission(monkeypatch, *, init_exc=None, get_exc=None, quit_exc=None):
+    """Install a fake DrissionPage module; returns the fake page whose quit()
+    behavior is controlled by quit_exc (init_exc makes ChromiumPage raise)."""
+
+    class FakeNode:
+        text = "12,000 元/月"
+
+        def eles(self, selector):
+            return [FakeNode(), FakeNode()]
+
+        def parent(self):
+            return types.SimpleNamespace(ele=lambda sel, timeout=None: FakeNode())
+
+    class FakePage:
+        def __init__(self):
+            self.quit_calls = 0
+            self.wait = types.SimpleNamespace(eles_loaded=lambda *a, **k: None)
+
+        def get(self, url):
+            if get_exc:
+                raise get_exc
+
+        def ele(self, selector, timeout=None):
+            return FakeNode()
+
+        def quit(self):
+            self.quit_calls += 1
+            if quit_exc:
+                raise quit_exc
+
+    page = FakePage()
+
+    def make_chrome(opts):
+        if init_exc:
+            raise init_exc
+        return page
+
+    module = types.ModuleType("DrissionPage")
+    module.__dict__.update(
+        {
+            "ChromiumPage": make_chrome,
+            "ChromiumOptions": lambda: types.SimpleNamespace(
+                set_paths=lambda **k: None, set_argument=lambda *a: None
+            ),
+        }
+    )
+    monkeypatch.setitem(sys.modules, "DrissionPage", module)
+    monkeypatch.delenv("CHROME_BINARY", raising=False)
+    return page
+
+
+def test_scraper_fallback_init_failure_returns_none(monkeypatch):
+    """ChromiumPage construction failure (no browser) must fail soft to None."""
+    _fake_drission(monkeypatch, init_exc=RuntimeError("no chrome binary"))
+    assert ingestion.scraper_fallback("101000701") is None
+
+
+def test_scraper_fallback_quit_runs_when_scrape_fails(monkeypatch):
+    """The finally block must quit the page even when the scrape itself raised,
+    and the failure still fails soft to None (no browser leak)."""
+    page = _fake_drission(monkeypatch, get_exc=RuntimeError("nav failed"))
+    assert ingestion.scraper_fallback("101000701") is None
+    assert page.quit_calls == 1
+
+
+def test_scraper_fallback_quit_error_never_masks_result(monkeypatch):
+    """A raising page.quit() must not swallow or corrupt the scraped result."""
+    page = _fake_drission(monkeypatch, quit_exc=OSError("quit failed"))
+    result = ingestion.scraper_fallback("101000701")
+    assert result is not None
+    assert result["price"] == 12000
+    assert page.quit_calls == 1

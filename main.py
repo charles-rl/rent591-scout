@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """591-mcp-vision main pipeline / cron runner.
 
-Loop: ingest -> dead-link filter -> DINOv3 dedup -> Qwen vision -> score -> notify -> store.
+Loop: ingest -> dead-link filter -> DINOv3 dedup -> Qwen vision -> score -> store -> notify.
 
 Usage:
   python main.py                        # live run (requires 591 network access)

@@ -56,22 +56,30 @@ def main() -> int:
         dynamic_prompt.update_preferences(conn, args.comment)
 
     # Retrain the scoring head when enough ratings exist, then rescore the backlog.
-    if database.get_rating_count(conn) >= scoring.RATED_THRESHOLD:
+    # Strictly PAST the threshold: scoring.predict_score/score_all_unrated use the
+    # qwen fallback while `rated <= RATED_THRESHOLD`, so at exactly the threshold a
+    # retrain here would log "Retrained head" while scoring still served qwen.
+    if database.get_rating_count(conn) > scoring.RATED_THRESHOLD:
         scoring.train_and_save(conn)
         scored = scoring.score_all_unrated(conn)
         logger.info("Retrained head. Rescored %d listings.", scored)
 
         # Collapse guard: warn when the new head's mean is far from the
         # human-labelled mean (e.g. a degenerate ridge probe flattened scores).
+        # Only rows that actually carry a predicted_score count: listings rated
+        # before any scoring run have predicted_score NULL (get_scoring_rows
+        # excludes user_rated=1), and coercing those to 0.0 would fabricate
+        # divergence and fire a spurious "degenerate probe" warning.
         try:
             rows = conn.execute(
-                "SELECT user_score, predicted_score FROM listings WHERE user_rated=1"
+                "SELECT user_score, predicted_score FROM listings "
+                "WHERE user_rated=1 AND predicted_score IS NOT NULL"
             ).fetchall()
             if len(rows) >= 10:
                 from statistics import mean
 
                 hum = mean(r["user_score"] for r in rows)
-                pred = mean(r["predicted_score"] or 0.0 for r in rows)
+                pred = mean(r["predicted_score"] for r in rows)
                 if abs(hum - pred) > 1.5:
                     logger.warning(
                         "Head mean %.2f deviates >1.5 from human mean %.2f — "

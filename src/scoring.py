@@ -142,6 +142,10 @@ def _num(value) -> float:
 def parse_floor_number(floor) -> float:
     """'12樓' / '5' / 'B1' -> leading floor number as float; basement negative.
 
+    A numeric passthrough keeps its own sign (numeric -2 is a basement, not
+    floor 2), and so does a leading minus in the text; 地/B1-style text is
+    negated explicitly.
+
     Unknown floor text ('頂樓加蓋', '整棟', empty/None) -> -1.0 sentinel, NOT 0.0:
     0.0 sat inside the real floor distribution (between basement -n and 1樓 +n)
     and let XGBoost split missing-floor rows into a floor branch they never
@@ -149,11 +153,13 @@ def parse_floor_number(floor) -> float:
     the -1.0 branch -- both mean "low/unclear", and no floor parses to 0 anyway.)
     """
     s = str(floor or "")
-    m = re.search(r"\d+", s)
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
     if not m:
         return -1.0
-    n = int(m.group(0))
-    return -float(n) if "地" in s or s.strip().upper().startswith("B") else float(n)
+    n = float(m.group(0))
+    if n < 0:
+        return n  # the text/input already carries the basement sign
+    return -n if "地" in s or s.strip().upper().startswith("B") else n
 
 
 def normalize_qwen(qwen_direct_score) -> float:
