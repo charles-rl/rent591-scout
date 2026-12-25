@@ -31,5 +31,10 @@ line-length = 110
 # Broad excepts are deliberate: pipeline stages fail-soft and never crash the batch loop.
 ignore = ["BLE001"]
 
+[tool.pyright]
+# Vendored mcp-591 lives in external/ (gitignored, required locally — see AGENTS.md);
+# src/client591.py's __main__ diagnostic block imports mcp_591.constants.
+extraPaths = ["external/mcp-591"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -99,7 +99,7 @@ class Client591:
                     raise
                 last = e
                 time.sleep(_random.uniform(1.5, 4.0) * (attempt + 1))
-        raise last  # pragma: no cover
+        raise last if last is not None else RuntimeError("591 API retries exhausted")  # pragma: no cover
 
     def search_sale(
         self,
@@ -184,7 +184,7 @@ class Client591:
             kind: Room type. e.g. 1=整層住家, 2=獨立套房, 3=分租套房, 4=雅房 (see RENT_KINDS)
             shape_ids: Building shape. e.g. [2] = 電梯大樓 (see SHAPES in constants)
             pattern_ids: Room count. e.g. [3] = 3房 (see PATTERNS in constants)
-            price_str: Monthly rent range in TWD. e.g. "10000_20000"
+            price_str: Monthly rent range in TWD. e.g. "11000_18000"
             keywords: Free-text search within listing titles/descriptions.
         """
         params: dict = {
@@ -223,11 +223,14 @@ class Client591:
         id_str = str(post_id)
         if not id_str.startswith("S"):
             id_str = f"S{id_str}"
-        return self._get_api(self._DETAIL_URL, {
-            "id": id_str,
-            "device": "touch",
-            "device_id": self._device_id,
-        })
+        return self._get_api(
+            self._DETAIL_URL,
+            {
+                "id": id_str,
+                "device": "touch",
+                "device_id": self._device_id,
+            },
+        )
 
 
 if __name__ == "__main__":
@@ -262,8 +265,7 @@ if __name__ == "__main__":
 
     if section_name:
         section_ids = [
-            sid for sid, (sname, rid) in SECTIONS.items()
-            if sname == section_name and rid == region_id
+            sid for sid, (sname, rid) in SECTIONS.items() if sname == section_name and rid == region_id
         ]
         if not section_ids:
             print(f"找不到區域：{section_name}（{region_name}）")
@@ -314,16 +316,29 @@ if __name__ == "__main__":
 
     client = Client591()
     result = client.search_sale(
-        region_id=region_id, section_ids=section_ids, kind=9,
-        shape_ids=shape_ids, pattern_ids=pattern_ids, toilet_ids=toilet_ids,
-        area_str=area_str, age_str=age_str, page_size=5,
+        region_id=region_id,
+        section_ids=section_ids,
+        kind=9,
+        shape_ids=shape_ids,
+        pattern_ids=pattern_ids,
+        toilet_ids=toilet_ids,
+        area_str=area_str,
+        age_str=age_str,
+        page_size=5,
     )
     listings = [x for x in result.get("data", []) if "post_id" in x]
-    filters = ",".join(filter(None, [
-        ",".join(shape_names), ",".join(pattern_names), ",".join(toilet_names),
-        AREAS.get(area_str, "") if area_str else "",
-        AGES.get(age_str, "") if age_str else "",
-    ]))
+    filters = ",".join(
+        filter(
+            None,
+            [
+                ",".join(shape_names),
+                ",".join(pattern_names),
+                ",".join(toilet_names),
+                AREAS.get(area_str, "") if area_str else "",
+                AGES.get(age_str, "") if age_str else "",
+            ],
+        )
+    )
     label = f" [{filters}]" if filters else ""
     print(f"{region_name}{section_name or '全區'}{label}  totalRows: {result.get('totalRows')}")
     for h in listings:
