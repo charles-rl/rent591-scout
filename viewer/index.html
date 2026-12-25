@@ -39,19 +39,38 @@
           <select id="sort">
             <option value="score">Highest score</option>
             <option value="price">Lowest price</option>
+            <option value="ppp">Lowest price / ping</option>
+            <option value="days">Shortest days listed</option>
             <option value="newest">Newest ingested</option>
           </select>
         </label>
-        <label class="field field-price">
-          <span>Max price <output id="price-out" for="price">Any</output></span>
-          <input id="price" type="range" min="8000" max="26000" step="500" value="26000">
+        <label class="field">
+          <span>Pets</span>
+          <select id="pets">
+            <option value="">Any pet policy</option>
+            <option value="allowed">Pets allowed</option>
+            <option value="conflict">Pet policy conflict</option>
+            <option value="not_allowed">No pets</option>
+            <option value="unknown">Unknown</option>
+          </select>
         </label>
+        <div class="field field-price">
+          <span>Price range <output id="price-out" for="price-min price-max">Any</output></span>
+          <div class="price-pair">
+            <input id="price-min" type="range" min="8000" max="26000" step="500" value="8000"
+                   aria-label="Minimum monthly rent">
+            <input id="price-max" type="range" min="8000" max="26000" step="500" value="26000"
+                   aria-label="Maximum monthly rent">
+          </div>
+        </div>
       </div>
       <div class="toolbar-row toolbar-toggles" role="group" aria-label="Quick filters">
         <button type="button" id="t-active" class="toggle" aria-pressed="true">Active only</button>
         <button type="button" id="t-dupes" class="toggle" aria-pressed="false">Hide duplicates</button>
         <button type="button" id="t-unrated" class="toggle" aria-pressed="false">Unrated only</button>
         <button type="button" id="t-short" class="toggle" aria-pressed="false">Shortlisted only</button>
+        <button type="button" id="t-bath" class="toggle" aria-pressed="false">Bathroom window</button>
+        <button type="button" id="t-reset" class="toggle toggle-reset">Reset filters</button>
       </div>
     </search>
 

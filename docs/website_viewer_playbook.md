@@ -29,10 +29,12 @@ A clean, scannable grid where each apartment card displays:
   * Toggle: *Hide duplicates*
   * Toggle: *Unrated only*
   * Toggle: *Shortlisted only* (show starred apartments)
-  * **Max Price Slider**
+  * **Min & Max Price Sliders** (filter by monthly rent range)
+  * **Pet Policy Dropdown** (Pets allowed / No pets / Conflict / Unknown)
   * **District Filter Dropdown** (English district names)
   * **Text Search Box** (matches English title/summary, district, warnings, and notes)
-  * Sort by: *Highest Score*, *Lowest Price*, *Newest Ingested*
+  * Sort by: *Highest Score*, *Lowest Price*, *Lowest Price / Ping*, *Shortest Days Listed*, *Newest Ingested*
+  * **Reset filters** button
 
 ### B. Detail Modal & Local Photo Gallery
 
@@ -46,7 +48,8 @@ Clicking any card opens a detail view containing:
   * Shower-sink combo faucet warning
   * Open wet-room / drainage risk warning
   * Dedicated kitchen sink
-  * High electricity rate / manual trash / no pets / walk-up risk
+  * High electricity rate / manual trash / no pets / walk-up / rooftop / shared-laundry risk
+  * Pet policy summary line (allowed / no pets / conflict, with a note when sources disagree)
 * **Score Breakdown:** Human-readable summary of Visual Taste (`dino_visual_score`), LLM Rating (`qwen_score`), Bathroom Model (`bath_model_score`), and Heuristic Score (`heuristic_score`).
 * **Warnings & Notes:** Clean English bullet list of key warnings and any saved personal/partner `user_comments`.
 * **Shortlist Button:** Same browser-only **Star / Bookmark** toggle (`localStorage`) inside the modal for marking apartments to visit.

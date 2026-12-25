@@ -204,6 +204,128 @@ _LEGACY_WARN_EN = [
     ("共享/投幣洗衣", "Shared / coin-operated laundry"),
 ]
 
+# Glossary for Chinese fragments that the vision LLM leaves inside free-text
+# English warnings (e.g. "Cooking allowed (可開伙)"). Ordered longest-first by
+# _translate_warning_fragments; unknown fragments are dropped from parentheses.
+_ZH_GLOSSARY = {
+    "可插電器設備開伙": "plug-in appliance cooking allowed",
+    "此為工業宅不得居住使用": "industrial unit not permitted for residential use",
+    "洗衣機跟另一間共用": "washing machine shared with another unit",
+    "住都中心包租代管": "social housing managed",
+    "樓上還有頂加遮陽": "rooftop canopy above",
+    "本層共用陽台": "shared balcony on this floor",
+    "陽台共同使用": "shared balcony",
+    "公共區域大陽台": "large shared balcony",
+    "獨立台水台電": "separate water and electricity meters",
+    "獨立洗脫烘": "private washer-dryer",
+    "1套房+3雅房": "1 studio + 3 shared rooms",
+    "電腦桌椅": "computer desk & chair",
+    "公用洗衣機": "shared washing machine",
+    "共用洗衣機": "shared washing machine",
+    "寵物友善": "pet-friendly",
+    "不可養寵物": "no pets allowed",
+    "可養寵物": "pets allowed",
+    "頂層加蓋": "rooftop addition",
+    "頂樓加蓋": "rooftop addition",
+    "頂樓鐵皮": "metal rooftop addition",
+    "公寓套房": "apartment studio",
+    "透天分套": "townhouse suite",
+    "分租套房": "shared studio",
+    "獨立套房": "independent studio",
+    "獨立衛浴": "private bathroom",
+    "單獨衛浴": "private bathroom",
+    "乾濕分離": "dry/wet separation",
+    "乾溼分離": "dry/wet separation",
+    "衛浴開窗": "bathroom window",
+    "社會住宅": "social housing",
+    "租金補貼": "rent subsidy",
+    "租金未稅": "rent excludes tax",
+    "收取服務費": "service fee charged",
+    "禁用明火": "open flame prohibited",
+    "電可開伙": "electric cooking allowed",
+    "可開伙": "cooking allowed",
+    "可炊煮": "cooking allowed",
+    "可開火": "open-flame cooking allowed",
+    "禁開伙": "cooking prohibited",
+    "禁瓦斯": "gas cooking prohibited",
+    "可炊": "cooking allowed",
+    "開伙": "cooking",
+    "明火": "open flame",
+    "無炊": "no cooking",
+    "瓦斯爐": "gas stove",
+    "瓦斯桶": "gas cylinder",
+    "黑金爐": "induction cooktop",
+    "電磁爐": "induction cooktop",
+    "流理台": "kitchen sink",
+    "流理臺": "kitchen sink",
+    "書桌椅": "desk & chairs",
+    "桌椅": "desk & chairs",
+    "書桌": "desk",
+    "共用": "shared",
+    "公用": "shared",
+    "共洗": "shared laundry",
+    "獨洗": "private laundry",
+    "格套": "subdivided suite",
+    "透天厝": "townhouse",
+    "樓中樓": "duplex/mezzanine",
+    "大套房": "large suite",
+    "大一房": "large room",
+    "共生宅": "co-living house",
+    "老屋": "older building",
+    "套房": "studio",
+    "雅房": "shared room",
+    "獨立": "private",
+    "獨衛": "private bathroom",
+    "衛浴": "bathroom",
+    "1房1衛": "1 bedroom/1 bathroom",
+    "1衛": "1 bathroom",
+    "房": "room",
+    "陽台": "balcony",
+    "有陽台": "balcony",
+    "貓友善": "cat-friendly",
+    "包租代管": "social housing managed",
+    "社宅": "social housing",
+    "租補": "rent subsidy",
+    "台水電瓦斯": "water/electricity/gas",
+    "台電": "TPC electricity",
+    "依帳單均分": "split per bill",
+    "此房無對外窗": "no exterior window",
+    "無對外窗": "no exterior window",
+    "對外窗": "exterior window",
+    "採光": "natural light",
+    "無光": "no natural light",
+    "非頂樓": "not top floor",
+    "軟裝示意圖": "staged furnishing rendering",
+    "房屋已出租": "already rented",
+    "已收訂": "deposit received",
+    "限上班族": "office workers only",
+    "都女生": "female-only",
+    "屋況差": "poor condition",
+    "大空間": "large space",
+    "寬敞": "spacious",
+    "南北通透": "north-south ventilation",
+    "工業用地": "industrial land",
+    "頂加": "rooftop addition",
+    "加蓋": "top-floor addition",
+    "公寓": "walk-up",
+    "坪": "ping",
+}
+_ZH_GLOSSARY_RE = re.compile("|".join(re.escape(k) for k in sorted(_ZH_GLOSSARY, key=len, reverse=True)))
+_CJK_FRAGMENT_RE = re.compile(r"[\u4e00-\u9fff]+")
+_PAREN_CJK_RE = re.compile(r"\s*[（(]([^()（）]*[\u4e00-\u9fff][^()（）]*)[）)]")
+
+_PET_ALLOW = "可養寵物"
+_PET_DENY = "不可養寵物"
+_PET_DENY_TEXT_RE = re.compile(
+    r"\bno pets?\b|\bpets? (?:are )?not allowed\b|\bnot pet[- ]friendly\b|\bcannot keep pets\b",
+    re.IGNORECASE,
+)
+# Negative lookbehind keeps "No pets allowed" from counting as an allow match.
+_PET_ALLOW_TEXT_RE = re.compile(
+    r"(?<!no )\b(?:pets?|cats?|dogs?) (?:are )?allowed\b|(?<!not )\bpet[- ]friendly\b",
+    re.IGNORECASE,
+)
+
 _ZH_NUM = {"一": "1", "二": "2", "三": "3", "四": "4", "五": "5", "六": "6", "七": "7"}
 _WARN_KEY_RE = re.compile(r"^([A-Z][A-Z0-9_]{2,})\s*[：:]\s*(.+)$", re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -265,7 +387,10 @@ def translate_floor(raw: str | None) -> str:
     if "頂層加蓋" in s or "頂樓加蓋" in s:
         m2 = re.search(r"(\d+)\s*F", s)
         return f"Rooftop addition (building {m2.group(1)}F)" if m2 else "Rooftop addition"
-    m = re.fullmatch(r"B(\d)\w*", s, re.IGNORECASE)
+    m = re.fullmatch(r"B(\d+)\s*/\s*(\d+)\s*F", s, re.IGNORECASE)
+    if m:
+        return f"Basement B{m.group(1)} of {m.group(2)}F"
+    m = re.fullmatch(r"B(\d+)\w*", s, re.IGNORECASE)
     if m:
         return f"Basement B{m.group(1)}"
     return ""  # unknown → hidden; raw stays in floor_zh behind the Chinese toggle
@@ -282,6 +407,80 @@ def translate_list(values, mapping: dict) -> list[str]:
     return out
 
 
+def _drop_repeated_runs(segment: str, before: str) -> str:
+    """Remove 2+ word runs from `segment` that already appear in `before`."""
+    words = segment.split()
+    before_words = set(re.findall(r"[a-z0-9'-]+", before.lower()))
+    out: list[str] = []
+    i = 0
+    while i < len(words):
+        dropped = False
+        for run_len in range(min(6, len(words) - i), 1, -1):
+            run = words[i : i + run_len]
+            if all(re.sub(r"[^a-z0-9'-]", "", w.lower()) in before_words for w in run):
+                i += run_len
+                dropped = True
+                break
+        if not dropped:
+            out.append(words[i])
+            i += 1
+    return " ".join(out)
+
+
+def _dedupe_parentheticals(text: str) -> str:
+    """Drop parenthetical/slash fragments that repeat nearby English.
+
+    Translation can turn 'Cooking allowed (可開伙)' into 'Cooking allowed
+    (cooking allowed)' and 'studio/套房' into 'studio/studio'. Split repeated
+    fragments out, keep genuinely new details, collapse doubled words.
+    """
+
+    def paren_repl(m: re.Match) -> str:
+        inner = m.group(1)
+        before = text[max(0, m.start() - 160) : m.start()].lower()
+        kept = []
+        for seg in re.split(r"\s*/\s*|,\s*", inner):
+            s = seg.strip()
+            if not s:
+                continue
+            low = s.lower()
+            if low in before:
+                continue
+            if any(low in k.lower() for k in kept):
+                continue
+            s = _drop_repeated_runs(s, before)
+            if not s or any(s.lower() in k.lower() for k in kept):
+                continue
+            kept.append(s)
+        return " (" + ", ".join(kept) + ")" if kept else ""
+
+    out = re.sub(r"\s*[（(]([^()（）]+)[）)]", paren_repl, text)
+    # 'studio / studio' or 'studio/studio' → 'studio'
+    out = re.sub(
+        r"\b([A-Za-z][A-Za-z'-]*(?: [A-Za-z][A-Za-z'-]*){0,3})\s*/\s*\1\b", r"\1", out, flags=re.IGNORECASE
+    )
+    # 'private private bathroom' → 'private bathroom'
+    out = re.sub(r"\b([A-Za-z][A-Za-z'-]*)\s+\1\b", r"\1", out, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def translate_warning_text(text: str) -> str:
+    """English-only warning text: translate embedded Chinese vocabulary and
+    drop any leftover CJK fragments so the viewer never shows raw Chinese
+    outside its collapsed original-text toggle."""
+    out = str(text or "").replace("：", ": ")
+    for zh, en in _LEGACY_WARN_EN:
+        if zh in out:
+            out = out.replace(zh, en)
+    out = _ZH_GLOSSARY_RE.sub(lambda m: _ZH_GLOSSARY[m.group(0)], out)
+    out = _PAREN_CJK_RE.sub("", out)
+    out = _CJK_FRAGMENT_RE.sub("", out)
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    out = re.sub(r"\s+", " ", out).strip(" ,;:-")
+    out = _dedupe_parentheticals(out)
+    return out
+
+
 def parse_warning(raw: str) -> dict | None:
     """Split a stored warning into {key, text}; translate legacy Chinese text.
 
@@ -293,12 +492,34 @@ def parse_warning(raw: str) -> dict | None:
         return None
     m = _WARN_KEY_RE.match(s)
     if m:
-        return {"key": m.group(1), "text": m.group(2).strip()}
-    out = s.replace("：", ": ")
-    for zh, en in _LEGACY_WARN_EN:
-        if zh in out:
-            out = out.replace(zh, en)
-    return {"key": None, "text": out}
+        return {"key": m.group(1), "text": translate_warning_text(m.group(2))}
+    return {"key": None, "text": translate_warning_text(s)}
+
+
+def compute_pet_policy(tags: object, facilities: object, warnings: object) -> str:
+    """Pet policy from structured tags/facilities plus warning evidence.
+
+    Returns 'allowed' | 'not_allowed' | 'conflict' | 'unknown'. The structured
+    columns are authoritative; free-text warnings only break ties/flags
+    (Qwen occasionally leaves an explicit 'pets allowed' or 'no pets' note).
+    """
+    tags = [str(t) for t in (tags if isinstance(tags, list) else [])]
+    facilities = [str(f) for f in (facilities if isinstance(facilities, list) else [])]
+    warnings = warnings if isinstance(warnings, list) else []
+    texts = [str(w.get("text") or "") for w in warnings if isinstance(w, dict)]
+    allow = _PET_ALLOW in tags or _PET_ALLOW in facilities
+    deny = _PET_DENY in facilities or any(isinstance(w, dict) and w.get("key") == "NO_PETS" for w in warnings)
+    if not allow:
+        allow = any(_PET_ALLOW_TEXT_RE.search(t) for t in texts)
+    if not deny:
+        deny = any(_PET_DENY_TEXT_RE.search(t) for t in texts)
+    if allow and deny:
+        return "conflict"
+    if allow:
+        return "allowed"
+    if deny:
+        return "not_allowed"
+    return "unknown"
 
 
 def image_webpath(image_path: str) -> str | None:
@@ -471,6 +692,7 @@ def build_record(row: sqlite3.Row) -> dict:
     district_en = DISTRICTS.get(str(row["section"] or "").strip(), "")
     city_en = CITIES.get(str(row["region"] or "").strip(), "")
 
+    warnings = [w for w in (parse_warning(x) for x in warnings_raw) if w]
     rec = {
         "id": str(row["listing_id"]),
         "url": row["url"] or "",
@@ -492,6 +714,7 @@ def build_record(row: sqlite3.Row) -> dict:
         "tags_zh": [str(t) for t in tags],
         "facilities_en": translate_list(facilities, FACILITIES),
         "facilities_zh": [str(f) for f in facilities],
+        "pet_policy": compute_pet_policy(tags, facilities, warnings),
         "active": bool(row["is_active"] if row["is_active"] is not None else 1)
         and str(row["status"] or "").lower() != "closed",
         "duplicate": bool(row["is_duplicate"]),
@@ -506,7 +729,7 @@ def build_record(row: sqlite3.Row) -> dict:
         "qwen_score": row["qwen_score"],
         "bath_model_score": row["bath_model_score"],
         "vision_flags": vision_flags,
-        "warnings": [w for w in (parse_warning(x) for x in warnings_raw) if w],
+        "warnings": warnings,
         "images": [],
         "created_at": row["created_at"] or "",
         "updated_at": row["updated_at"] or "",
@@ -610,10 +833,21 @@ def export(
         attach_images(rec, img_rows.get(rec["id"], []))
 
     if no_llm:
+        # Offline mode still reuses titles already paid for in the cache;
+        # only uncached listings fall back to deterministic English.
+        cache = load_cache(cache_path)
+        hits = 0
         for rec in records:
-            rec["title_en"] = fallback_title(rec)
-            rec["summary_en"] = fallback_summary(rec)
-        stats = {"llm_calls": 0, "cache_hits": 0, "fallbacks": len(records)}
+            h = source_hash(rec)
+            entry = cache["entries"].get(rec["id"])
+            if entry and entry.get("hash") == h and entry.get("title") and entry.get("summary"):
+                rec["title_en"] = entry["title"]
+                rec["summary_en"] = entry["summary"]
+                hits += 1
+            else:
+                rec["title_en"] = fallback_title(rec)
+                rec["summary_en"] = fallback_summary(rec)
+        stats = {"llm_calls": 0, "cache_hits": hits, "fallbacks": len(records) - hits}
     else:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache = load_cache(cache_path)

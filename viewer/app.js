@@ -25,13 +25,16 @@
   const qEl = $('#q');
   const districtEl = $('#district');
   const sortEl = $('#sort');
-  const priceEl = $('#price');
+  const petsEl = $('#pets');
+  const priceMinEl = $('#price-min');
+  const priceMaxEl = $('#price-max');
   const priceOut = $('#price-out');
   const toggles = {
     activeOnly: $('#t-active'),
     hideDupes: $('#t-dupes'),
     unratedOnly: $('#t-unrated'),
     shortOnly: $('#t-short'),
+    bathWindow: $('#t-bath'),
   };
 
   const detailDlg = $('#detail');
@@ -45,7 +48,13 @@
   const lbCounter = $('#lb-counter');
 
   const nf = new Intl.NumberFormat('en-US');
-  const SORT_LABEL = { score: 'highest score', price: 'lowest price', newest: 'newest ingested' };
+  const SORT_LABEL = {
+    score: 'highest score',
+    price: 'lowest price',
+    ppp: 'lowest price / ping',
+    days: 'shortest days listed',
+    newest: 'newest ingested',
+  };
   const SRC_LABEL = { xgboost: 'AI (XGBoost)', qwen: 'LLM (Qwen)' };
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -72,6 +81,33 @@
       ['path', { d: 'M8 6.5V4a1.5 1.5 0 0 1 3 0' }],
     ],
     star: [['path', { d: 'M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z' }]],
+    shower: [
+      ['path', { d: 'M3 4.5h6a3 3 0 0 1 3 3v1' }],
+      ['path', { d: 'M12 8.5V7a1.2 1.2 0 0 1 2.4 0v1.5' }],
+      ['path', { d: 'M9 11.5v1M12 11.5v1M15 11.5v1M10.5 14v1M13.5 14v1' }],
+    ],
+    paw: [
+      ['circle', { cx: 4.5, cy: 6.5, r: 1.5 }],
+      ['circle', { cx: 8, cy: 4.2, r: 1.5 }],
+      ['circle', { cx: 11.5, cy: 6.5, r: 1.5 }],
+      ['path', { d: 'M4.8 12.8c0-2 1.7-3.3 3.6-3.3s3.6 1.3 3.6 3.3c0 1.2-1 1.9-2.1 1.9-.8 0-1.1.3-1.5.3s-.7-.3-1.5-.3c-1.1 0-2.1-.7-2.1-1.9z' }],
+    ],
+    bolt: [['path', { d: 'M9 1.5L3.5 9h4l-1 5.5L12 7H8l1-5.5z' }]],
+    stairs: [
+      ['path', { d: 'M2 13h3V10h3V7h3V4h3' }],
+    ],
+    roof: [
+      ['path', { d: 'M2 7.5L8 3l6 4.5' }],
+      ['path', { d: 'M4.5 13V8h7v5M7 13V9.5'}],
+    ],
+    trash: [
+      ['path', { d: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5' }],
+    ],
+    washer: [
+      ['rect', { x: 2.5, y: 2.5, width: 11, height: 11, rx: 2 }],
+      ['circle', { cx: 8, cy: 9, r: 3 }],
+      ['path', { d: 'M4.5 5h1M7 5h1' }],
+    ],
   };
 
   function svgNode(name, attrs) {
@@ -105,6 +141,25 @@
     { key: 'drainage_risk', on: (v) => v === true, text: 'Open drainage risk', kind: 'warn', icon: 'drop' },
     { key: 'has_kitchen_sink', on: (v) => v === true, text: 'Kitchen sink', kind: 'info', icon: 'sink' },
   ];
+
+  // Penalty warning keys get scannable icon badges in the modal; the raw key
+  // never reaches the DOM (only the translated English text does).
+  const WARNING_ICONS = {
+    NO_PETS: 'paw',
+    HIGH_ELEC_FEE: 'bolt',
+    ELEC_EXTRA_HIGH_COST: 'bolt',
+    MANUAL_TRASH: 'trash',
+    HIGH_WALKUP: 'stairs',
+    ILLEGAL_ROOFTOP: 'roof',
+    SHARED_WASHER: 'washer',
+  };
+
+  const PET_LABEL = {
+    allowed: 'Pets allowed',
+    not_allowed: 'No pets',
+    conflict: 'Pet policy conflict',
+    unknown: 'Pet policy unknown',
+  };
 
   let listings = [];
   const byId = new Map(); // id -> record
@@ -244,6 +299,11 @@
     } else {
       chips.append(el('span', 'chip', 'Unrated'));
     }
+    if (rec.pet_policy === 'allowed') {
+      chips.append(el('span', 'chip chip-pets', 'Pets allowed'));
+    } else if (rec.pet_policy === 'conflict') {
+      chips.append(el('span', 'chip chip-pets-conflict', 'Pet policy conflict'));
+    }
     const shortChip = el('span', 'chip chip-short', 'Shortlisted');
     shortChip.hidden = !isShort(rec.id);
     chips.append(shortChip);
@@ -320,15 +380,20 @@
   // ---------------------------------------------------------------- filtering
 
   function readFilters() {
+    const pMin = Number(priceMinEl.value);
+    const pMax = Number(priceMaxEl.value);
     return {
       q: qEl.value.trim().toLowerCase(),
       district: districtEl.value,
       sort: sortEl.value,
-      maxPrice: Number(priceEl.value),
+      pets: petsEl.value,
+      minPrice: Math.min(pMin, pMax),
+      maxPrice: Math.max(pMin, pMax),
       activeOnly: toggles.activeOnly.getAttribute('aria-pressed') === 'true',
       hideDupes: toggles.hideDupes.getAttribute('aria-pressed') === 'true',
       unratedOnly: toggles.unratedOnly.getAttribute('aria-pressed') === 'true',
       shortOnly: toggles.shortOnly.getAttribute('aria-pressed') === 'true',
+      bathWindow: toggles.bathWindow.getAttribute('aria-pressed') === 'true',
     };
   }
 
@@ -354,7 +419,9 @@
     if (f.hideDupes && rec.duplicate) return false;
     if (f.unratedOnly && rec.rated) return false;
     if (f.shortOnly && !isShort(rec.id)) return false;
-    if (rec.price != null && rec.price > f.maxPrice) return false;
+    if (f.bathWindow && !(rec.vision_flags && rec.vision_flags.has_exterior_window === true)) return false;
+    if (f.pets && (rec.pet_policy || 'unknown') !== f.pets) return false;
+    if (rec.price != null && (rec.price < f.minPrice || rec.price > f.maxPrice)) return false;
     if (f.district) {
       const d = rec.district_en || '';
       if (f.district === '__other__' ? d !== '' : d !== f.district) return false;
@@ -368,6 +435,14 @@
     const byUpdated = (a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
     if (mode === 'price') {
       out.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity) || byUpdated(a, b));
+    } else if (mode === 'ppp') {
+      out.sort(
+        (a, b) => (a.price_per_ping ?? Infinity) - (b.price_per_ping ?? Infinity) || byUpdated(a, b)
+      );
+    } else if (mode === 'days') {
+      out.sort(
+        (a, b) => (a.days_on_market ?? Infinity) - (b.days_on_market ?? Infinity) || byUpdated(a, b)
+      );
     } else if (mode === 'newest') {
       out.sort(byUpdated);
     } else {
@@ -448,9 +523,9 @@
       detailBody.append(sec);
     }
 
-    // Gallery (UI B): click a photo → lightbox; bathroom===true gets a visible
-    // chip. bathroom===false/null get no chip (tri-state: unclassified ≠ not a
-    // bathroom).
+    // Photo labels: icon + English text for classified bathroom photos.
+    // Tri-state: bathroom === false means classified non-bathroom (no tag),
+    // null means never classified (also no tag).
     if (rec.images && rec.images.length) {
       const sec = detailSection('Photos (' + rec.images.length + ')');
       const gal = el('div', 'gallery');
@@ -465,7 +540,12 @@
         node.loading = 'lazy';
         node.decoding = 'async';
         btn.append(node);
-        if (img.bathroom === true) fig.append(el('span', 'photo-tag', 'Bathroom'));
+        if (img.bathroom === true) {
+          const tag = el('span', 'photo-tag');
+          tag.title = 'Bathroom photo (AI classified)';
+          tag.append(buildSvg('shower', 14), el('span', null, 'Bathroom'));
+          fig.append(tag);
+        }
         btn.addEventListener('click', () => openLightbox(rec.images, i));
         fig.append(btn);
         gal.append(fig);
@@ -492,12 +572,35 @@
       }
     }
 
-    // Warnings: English bullet text only — never the raw key.
+    // Warnings: English bullet text only — never the raw key. Known penalty
+    // keys get an icon so risk classes are scannable; unknown free-text
+    // warnings stay plain bullets.
     if (rec.warnings && rec.warnings.length) {
       const sec = detailSection('Warnings');
       const ul = el('ul', 'warn-list');
-      for (const w of rec.warnings) ul.append(el('li', null, w.text));
+      for (const w of rec.warnings) {
+        const li = el('li');
+        const iconName = w.key && WARNING_ICONS[w.key];
+        if (iconName) {
+          li.className = 'warn-icon';
+          li.append(icon(iconName), el('span', null, w.text));
+        } else {
+          li.textContent = w.text;
+        }
+        ul.append(li);
+      }
       sec.append(ul);
+      detailBody.append(sec);
+    }
+
+    if (rec.pet_policy && rec.pet_policy !== 'unknown') {
+      const sec = detailSection('Pet policy');
+      const p = el('p', 'pet-line');
+      p.append(icon('paw'), el('span', null, PET_LABEL[rec.pet_policy] || rec.pet_policy));
+      if (rec.pet_policy === 'conflict') {
+        p.append(el('span', 'muted', ' — listing tags and warnings disagree; confirm with the landlord'));
+      }
+      sec.append(p);
       detailBody.append(sec);
     }
 
@@ -621,15 +724,42 @@
     }
     if (!Number.isFinite(lo)) return;
     const step = 500;
-    priceEl.min = String(Math.floor(lo / step) * step);
-    priceEl.max = String(Math.ceil(hi / step) * step);
-    priceEl.value = priceEl.max;
+    const min = Math.floor(lo / step) * step;
+    const max = Math.ceil(hi / step) * step;
+    for (const input of [priceMinEl, priceMaxEl]) {
+      input.min = String(min);
+      input.max = String(max);
+    }
+    priceMinEl.value = String(min);
+    priceMaxEl.value = String(max);
     updatePriceOut();
   }
 
   function updatePriceOut() {
-    const v = Number(priceEl.value);
-    priceOut.textContent = v >= Number(priceEl.max) ? 'Any' : fmtPrice(v);
+    let lo = Number(priceMinEl.value);
+    let hi = Number(priceMaxEl.value);
+    if (lo > hi) [lo, hi] = [hi, lo];
+    const min = Number(priceMinEl.min);
+    const max = Number(priceMinEl.max);
+    if (lo <= min && hi >= max) {
+      priceOut.textContent = 'Any';
+    } else {
+      priceOut.textContent = fmtPrice(lo) + ' – ' + fmtPrice(hi);
+    }
+  }
+
+  function resetFilters() {
+    qEl.value = '';
+    districtEl.value = '';
+    sortEl.value = 'score';
+    petsEl.value = '';
+    priceMinEl.value = priceMinEl.min;
+    priceMaxEl.value = priceMaxEl.max;
+    updatePriceOut();
+    for (const [name, btn] of Object.entries(toggles)) {
+      btn.setAttribute('aria-pressed', name === 'activeOnly' ? 'true' : 'false');
+    }
+    apply();
   }
 
   // Light-dismiss fallback for engines without <dialog closedBy> (dialog
@@ -673,14 +803,33 @@
     qTimer = setTimeout(apply, TYPE_MS);
   });
 
-  priceEl.addEventListener('input', () => {
+  function syncPriceSliders(changed) {
+    // Keep the two handlers from crossing over each other: when min crosses
+    // max, push the other handle to match.
+    const lo = Number(priceMinEl.value);
+    const hi = Number(priceMaxEl.value);
+    if (lo > hi) {
+      if (changed === priceMinEl) priceMaxEl.value = String(lo);
+      else priceMinEl.value = String(hi);
+    }
     updatePriceOut();
+  }
+
+  priceMinEl.addEventListener('input', () => {
+    syncPriceSliders(priceMinEl);
+    clearTimeout(pTimer);
+    pTimer = setTimeout(apply, TYPE_MS);
+  });
+
+  priceMaxEl.addEventListener('input', () => {
+    syncPriceSliders(priceMaxEl);
     clearTimeout(pTimer);
     pTimer = setTimeout(apply, TYPE_MS);
   });
 
   districtEl.addEventListener('change', apply);
   sortEl.addEventListener('change', apply);
+  petsEl.addEventListener('change', apply);
 
   for (const btn of Object.values(toggles)) {
     btn.addEventListener('click', () => {
@@ -688,6 +837,8 @@
       apply();
     });
   }
+
+  $('#t-reset').addEventListener('click', resetFilters);
 
   $('#detail-close').addEventListener('click', () => detailDlg.close());
   detailDlg.addEventListener('close', () => {

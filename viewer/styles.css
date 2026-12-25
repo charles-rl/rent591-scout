@@ -153,9 +153,21 @@ search.toolbar {
   inline-size: 100%;
 }
 
-.field-price input[type="range"] {
-  inline-size: 11rem;
+.field-price {
+  min-inline-size: 12rem;
+}
+
+.price-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-inline-size: 11rem;
+}
+
+.price-pair input[type="range"] {
+  inline-size: 100%;
   accent-color: var(--accent);
+  margin: 0;
 }
 
 .field-price output {
@@ -188,6 +200,16 @@ search.toolbar {
 
 .toggle[aria-pressed="true"]::before {
   visibility: visible;
+}
+
+.toggle-reset {
+  margin-inline-start: auto;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.toggle-reset::before {
+  content: none;
 }
 
 .count {
@@ -284,6 +306,18 @@ search.toolbar {
 }
 
 .chip-short {
+  background: var(--amber-bg);
+  border-color: var(--amber-line);
+  color: var(--amber-ink);
+}
+
+.chip-pets {
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+  color: var(--ok-ink);
+}
+
+.chip-pets-conflict {
   background: var(--amber-bg);
   border-color: var(--amber-line);
   color: var(--amber-ink);
@@ -570,6 +604,9 @@ dialog::backdrop {
   position: absolute;
   inset-block-end: 0.45rem;
   inset-inline-start: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   font-size: 0.72rem;
   font-weight: 700;
   padding: 0.1rem 0.5rem;
@@ -627,6 +664,34 @@ dialog::backdrop {
 
 .warn-list li::marker {
   color: var(--warn-ink);
+}
+
+.warn-list li.warn-icon {
+  display: flex;
+  align-items: start;
+  gap: 0.4rem;
+  margin-inline-start: -1.1rem;
+  list-style: none;
+}
+
+.warn-list li.warn-icon svg {
+  flex: none;
+  margin-block-start: 0.15rem;
+  color: var(--warn-ink);
+}
+
+.pet-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.pet-line svg {
+  flex: none;
 }
 
 .notes {
@@ -796,7 +861,11 @@ details.zh dd {
     flex-direction: column;
   }
 
-  .field-price input[type="range"] {
+  .price-pair input[type="range"] {
     inline-size: 100%;
+  }
+
+  .toggle-reset {
+    margin-inline-start: 0;
   }
 }

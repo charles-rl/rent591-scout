@@ -407,6 +407,72 @@ def test_parse_warning_forms():
     assert ev.parse_warning(None) is None
 
 
+def test_translate_warning_text_strips_chinese():
+    assert ev.translate_warning_text("Cooking allowed (可開伙)") == "Cooking allowed"
+    assert ev.translate_warning_text("Cooking allowed (可開伙 / open flame permitted per tags)") == (
+        "Cooking allowed (open flame permitted per tags)"
+    )
+    assert ev.translate_warning_text("Bathroom privacy unconfirmed: text never says 獨立衛浴") == (
+        "Bathroom privacy unconfirmed: text never says private bathroom"
+    )
+    # leftover unknown CJK fragments never survive into English warnings
+    assert not CJK.search(ev.translate_warning_text("Pool (游泳池) not usable"))
+    # no doubled words/parenthetical echoes after translation
+    out = ev.translate_warning_text("Bathroom privacy unconfirmed: private (獨立衛浴) bathroom")
+    assert "private private" not in out
+    assert "(private bathroom)" not in out
+
+
+def test_floor_basement_with_total():
+    assert ev.translate_floor("B1 /5F") == "Basement B1 of 5F"
+
+
+def test_compute_pet_policy():
+    tags_allowed = ["可養寵物"]
+    fac_denied = ["不可養寵物"]
+    pet_warn = [{"key": "NO_PETS", "text": "No pets allowed"}]
+    assert ev.compute_pet_policy(tags_allowed, [], []) == "allowed"
+    assert ev.compute_pet_policy([], fac_denied, pet_warn) == "not_allowed"
+    assert ev.compute_pet_policy(tags_allowed, [], pet_warn) == "conflict"
+    assert ev.compute_pet_policy([], [], []) == "unknown"
+    # free-text warning evidence only fills gaps, and 'No pets allowed' is not
+    # mistaken for an allow statement
+    assert ev.compute_pet_policy([], [], [{"key": None, "text": "No pets allowed"}]) == "not_allowed"
+    assert ev.compute_pet_policy([], [], [{"key": None, "text": "Pet-friendly unit"}]) == "allowed"
+
+
+def test_export_includes_pet_policy_and_english_warnings(db, tmp_path):
+    con = sqlite3.connect(db)
+    con.execute(
+        "UPDATE listings SET tags = ?, facilities = ?, qwen_warnings = ? WHERE listing_id = 101",
+        (
+            '["可養寵物"]',
+            '["冷氣"]',
+            '["Cooking allowed (可開伙)","Pet policy conflict: tags allow pets, description says no pets"]',
+        ),
+    )
+    con.commit()
+    con.close()
+    out = tmp_path / "listings.json"
+    ev.export(db, out, tmp_path / "cache.json", no_llm=True)
+    a = next(r for r in json.loads(out.read_text(encoding="utf-8"))["listings"] if r["id"] == "101")
+    assert a["pet_policy"] in {"allowed", "conflict"}
+    assert a["warnings"][0]["text"] == "Cooking allowed"
+    assert not any(CJK.search(w["text"]) for w in a["warnings"])
+
+
+def test_no_llm_reuses_cached_titles(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ev, "llm_generate", lambda s, p: {"title": "Cached Title", "summary": "Cached summary."}
+    )
+    out = tmp_path / "listings.json"
+    cache = tmp_path / "cache.json"
+    ev.export(db, out, cache, no_llm=False)
+    stats = ev.export(db, out, cache, no_llm=True)
+    assert stats == {"llm_calls": 0, "cache_hits": 3, "fallbacks": 0}
+    assert json.loads(out.read_text(encoding="utf-8"))["listings"][0]["title_en"] == "Cached Title"
+
+
 def test_strip_html():
     assert ev.strip_html("<p>近捷運 <b>好採光</b></p>") == "近捷運 好採光"
     assert ev.strip_html("") == ""

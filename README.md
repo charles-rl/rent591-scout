@@ -206,7 +206,15 @@ English-first: districts, kinds, floors, tags, facilities and warnings are trans
 at export time; raw Chinese lives only in `*_zh` fields behind the collapsed
 "Show original Chinese text" toggle in the detail modal. When Strata is unreachable the
 export degrades to deterministic English titles and stays fully offline (`--no-llm`,
-`--max-llm N`, `--limit N` available).
+`--max-llm N`, `--limit N` available). `--no-llm` still reuses cached English titles
+from `viewer/.title_cache.json` when the source text is unchanged.
+
+Viewer filters: min/max rent sliders, pet policy (pets allowed / no pets / conflict /
+unknown — derived at export time from tags, facilities, and warnings), district, text
+search, Active/Hide duplicates/Unrated/Shortlisted/Bathroom window toggles, and sorting
+by score, price, price per ping, days listed, or newest. Card and modal badges show
+pet policy and icon-labeled penalty warnings; photo galleries mark AI-classified
+bathroom photos with an icon.
 
 ## Notes
 
