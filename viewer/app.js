@@ -34,8 +34,12 @@
     hideDupes: $('#t-dupes'),
     unratedOnly: $('#t-unrated'),
     shortOnly: $('#t-short'),
-    bathWindow: $('#t-bath'),
+    windowOnly: $('#t-window'),
   };
+
+  // Defaults (playbook + user preference): active + unrated + pets allowed.
+  const DEFAULT_PETS = 'allowed';
+  const DEFAULT_TOGGLES = { activeOnly: true, unratedOnly: true };
 
   const detailDlg = $('#detail');
   const detailTitle = $('#detail-title');
@@ -133,10 +137,12 @@
   }
 
   // Vision-flag badges (playbook UI B): icon + English text, never raw keys.
+  // has_exterior_window describes the room/unit (see src/vision_llm.py prompt),
+  // not the bathroom, so the label is "Exterior window", not "Bathroom window".
   const FLAG_BADGES = [
     { key: 'has_bathroom_img', on: (v) => v === true, text: 'Bathroom photo', kind: 'info', icon: 'cam' },
-    { key: 'has_exterior_window', on: (v) => v === true, text: 'Bathroom window', kind: 'info', icon: 'win' },
-    { key: 'has_exterior_window', on: (v) => v === false, text: 'No bathroom window', kind: 'warn', icon: 'win' },
+    { key: 'has_exterior_window', on: (v) => v === true, text: 'Exterior window', kind: 'info', icon: 'win' },
+    { key: 'has_exterior_window', on: (v) => v === false, text: 'No exterior window', kind: 'warn', icon: 'win' },
     { key: 'shower_sink_combo', on: (v) => v === true, text: 'Combo shower/sink faucet', kind: 'warn', icon: 'mix' },
     { key: 'drainage_risk', on: (v) => v === true, text: 'Open drainage risk', kind: 'warn', icon: 'drop' },
     { key: 'has_kitchen_sink', on: (v) => v === true, text: 'Kitchen sink', kind: 'info', icon: 'sink' },
@@ -273,7 +279,9 @@
     card.dataset.id = String(rec.id);
     if (!rec.active) card.classList.add('is-closed');
 
-    // Media first (card guide). First images eager, the rest lazy.
+    // Media first (card guide): wrapper holds the cover image, photo count
+    // and the star action overlaid on the photo.
+    const media = el('div', 'card-media');
     if (rec.images && rec.images.length) {
       const img = el('img');
       img.src = rec.images[0].src;
@@ -282,10 +290,20 @@
       img.height = 300;
       img.loading = 'lazy';
       img.decoding = 'async';
-      card.append(img);
+      media.append(img);
+      if (rec.images.length > 1) {
+        media.append(el('span', 'photo-count', rec.images.length + ' photos'));
+      }
     } else {
-      card.append(el('div', 'no-photo', 'No photo'));
+      media.append(el('div', 'no-photo', 'No photo'));
     }
+    const star = el('button', 'icon-btn star-btn');
+    star.type = 'button';
+    star.dataset.act = 'star';
+    star.append(buildSvg('star', 18));
+    star.setAttribute('aria-label', 'Add to shortlist');
+    media.append(star);
+    card.append(media);
 
     const body = el('div', 'card-body');
 
@@ -309,25 +327,48 @@
     chips.append(shortChip);
     body.append(chips);
 
+    // Title + score pill side by side.
+    const head = el('div', 'card-head');
     const titleBtn = el('button', 'card-title', rec.title_en);
     titleBtn.type = 'button';
     titleBtn.dataset.act = 'open';
-    body.append(titleBtn);
+    head.append(titleBtn);
+    if (rec.predicted_score != null) {
+      const pill = el('span', 'score-pill');
+      pill.append(el('strong', null, fmt1(rec.predicted_score)), el('small', null, '/5'));
+      const src = SRC_LABEL[rec.score_source];
+      if (src) pill.title = 'Predicted score · ' + src;
+      head.append(pill);
+    } else {
+      head.append(el('span', 'score-pill is-muted', '—'));
+    }
+    body.append(head);
 
     body.append(el('p', 'card-summary', rec.summary_en));
 
+    // Price line: prominent rent, price/ping alongside.
+    const priceLine = el('p', 'price-line');
+    if (rec.price != null) {
+      priceLine.append(el('span', 'price-main', fmtPrice(rec.price)));
+      priceLine.append(el('span', null, '/mo'));
+    } else {
+      priceLine.append(el('span', 'price-main', 'Price n/a'));
+    }
+    if (rec.price_per_ping) {
+      priceLine.append(el('span', 'price-sub', fmtPrice(rec.price_per_ping) + '/ping'));
+    }
+    body.append(priceLine);
+
     const facts = el('ul', 'facts');
-    const addFact = (text, cls) => facts.append(el('li', cls, text));
-    if (rec.price != null) addFact(fmtPrice(rec.price) + '/mo', 'price');
+    const addFact = (text) => facts.append(el('li', null, text));
     if (rec.area_ping) addFact(nf.format(rec.area_ping) + ' ping');
-    if (rec.price_per_ping) addFact(fmtPrice(rec.price_per_ping) + '/ping');
     if (rec.floor_en) addFact(rec.floor_en);
     if (rec.days_on_market != null) {
       const d = Math.round(rec.days_on_market);
       addFact(d + (d === 1 ? ' day listed' : ' days listed'));
     }
     if (rec.deposit_en) addFact('Deposit ' + rec.deposit_en);
-    body.append(facts);
+    if (facts.childElementCount) body.append(facts);
 
     const building = rec.building_en && !hasCJK(rec.building_en) ? rec.building_en : '';
     const place = [rec.district_en, rec.city_en].filter(Boolean).join(', ');
@@ -335,30 +376,23 @@
     if (locLine) body.append(el('p', 'card-loc', locLine));
 
     const score = el('p', 'card-score');
-    if (rec.predicted_score != null) {
-      score.append(el('strong', null, fmt1(rec.predicted_score) + ' / 5'));
-      const src = SRC_LABEL[rec.score_source];
-      if (src) score.append(el('span', 'chip chip-src', src));
-    } else {
-      score.append(el('span', 'muted', 'Unscored'));
-    }
+    const src = SRC_LABEL[rec.score_source];
+    if (rec.predicted_score != null && src) score.append(el('span', 'chip chip-src', src));
     if (rec.heuristic_score != null) {
-      score.append(el('span', 'muted', 'Heuristic ' + Math.round(rec.heuristic_score) + '/100'));
+      score.append(el('span', 'heuristic-note', 'Heuristic ' + Math.round(rec.heuristic_score) + '/100'));
     }
-    body.append(score);
+    if (score.childElementCount) body.append(score);
 
     const foot = el('div', 'card-foot');
-    const star = el('button', 'icon-btn star-btn');
-    star.type = 'button';
-    star.dataset.act = 'star';
-    star.append(buildSvg('star', 18));
-    foot.append(star);
     if (rec.url) {
       const link = el('a', 'ext-link', 'Open on 591');
       link.href = rec.url;
       link.target = '_blank';
       link.rel = 'noopener';
       foot.append(link);
+    }
+    if (rec.updated_at) {
+      foot.append(el('span', 'heuristic-note', 'Updated ' + fmtDate(rec.updated_at).split(',')[0]));
     }
     body.append(foot);
 
@@ -393,7 +427,7 @@
       hideDupes: toggles.hideDupes.getAttribute('aria-pressed') === 'true',
       unratedOnly: toggles.unratedOnly.getAttribute('aria-pressed') === 'true',
       shortOnly: toggles.shortOnly.getAttribute('aria-pressed') === 'true',
-      bathWindow: toggles.bathWindow.getAttribute('aria-pressed') === 'true',
+      windowOnly: toggles.windowOnly.getAttribute('aria-pressed') === 'true',
     };
   }
 
@@ -419,7 +453,7 @@
     if (f.hideDupes && rec.duplicate) return false;
     if (f.unratedOnly && rec.rated) return false;
     if (f.shortOnly && !isShort(rec.id)) return false;
-    if (f.bathWindow && !(rec.vision_flags && rec.vision_flags.has_exterior_window === true)) return false;
+    if (f.windowOnly && !(rec.vision_flags && rec.vision_flags.has_exterior_window === true)) return false;
     if (f.pets && (rec.pet_policy || 'unknown') !== f.pets) return false;
     if (rec.price != null && (rec.price < f.minPrice || rec.price > f.maxPrice)) return false;
     if (f.district) {
@@ -714,18 +748,14 @@
   }
 
   function buildPriceRange() {
-    let lo = Infinity;
     let hi = -Infinity;
     for (const r of listings) {
-      if (r.price != null) {
-        lo = Math.min(lo, r.price);
-        hi = Math.max(hi, r.price);
-      }
+      if (r.price != null) hi = Math.max(hi, r.price);
     }
-    if (!Number.isFinite(lo)) return;
+    if (!Number.isFinite(hi)) return;
     const step = 500;
-    const min = Math.floor(lo / step) * step;
-    const max = Math.ceil(hi / step) * step;
+    const min = 10000;
+    const max = Math.max(18000, Math.ceil(hi / step) * step);
     for (const input of [priceMinEl, priceMaxEl]) {
       input.min = String(min);
       input.max = String(max);
@@ -735,29 +765,45 @@
     updatePriceOut();
   }
 
+  function syncSliderFill(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const v = Number(input.value);
+    const pct = max > min ? ((v - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--fill', pct + '%');
+  }
+
   function updatePriceOut() {
     let lo = Number(priceMinEl.value);
     let hi = Number(priceMaxEl.value);
     if (lo > hi) [lo, hi] = [hi, lo];
     const min = Number(priceMinEl.min);
-    const max = Number(priceMinEl.max);
+    const max = Number(priceMaxEl.max);
+    syncSliderFill(priceMinEl);
+    syncSliderFill(priceMaxEl);
     if (lo <= min && hi >= max) {
       priceOut.textContent = 'Any';
+    } else if (lo <= min) {
+      priceOut.textContent = 'Up to ' + fmtPrice(hi);
+    } else if (hi >= max) {
+      priceOut.textContent = fmtPrice(lo) + ' and up';
     } else {
       priceOut.textContent = fmtPrice(lo) + ' – ' + fmtPrice(hi);
     }
+    priceMinEl.setAttribute('aria-valuetext', fmtPrice(Number(priceMinEl.value)));
+    priceMaxEl.setAttribute('aria-valuetext', fmtPrice(Number(priceMaxEl.value)));
   }
 
   function resetFilters() {
     qEl.value = '';
     districtEl.value = '';
     sortEl.value = 'score';
-    petsEl.value = '';
+    petsEl.value = DEFAULT_PETS;
     priceMinEl.value = priceMinEl.min;
     priceMaxEl.value = priceMaxEl.max;
     updatePriceOut();
     for (const [name, btn] of Object.entries(toggles)) {
-      btn.setAttribute('aria-pressed', name === 'activeOnly' ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', DEFAULT_TOGGLES[name] ? 'true' : 'false');
     }
     apply();
   }
@@ -904,6 +950,10 @@
     if (data.generated_at) generatedEl.textContent = '· snapshot ' + fmtDate(data.generated_at);
     buildDistrictOptions();
     buildPriceRange();
+    petsEl.value = DEFAULT_PETS;
+    for (const [name, btn] of Object.entries(toggles)) {
+      btn.setAttribute('aria-pressed', DEFAULT_TOGGLES[name] ? 'true' : 'false');
+    }
     apply();
   }
 

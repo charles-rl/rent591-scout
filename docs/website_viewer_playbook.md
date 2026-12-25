@@ -25,12 +25,13 @@ A clean, scannable grid where each apartment card displays:
 * **Scores:** Overall predicted score (with a subtle badge indicating **AI / XGBoost** vs **LLM / Qwen**) and the rule-based heuristic score (`XX/100`).
 * **Interactive Shortlist Toggle:** A quick **Star / Bookmark** button right on each card (stored client-side in `localStorage`).
 * **Quick Filters, Search & Sorting:**
-  * Toggle: *Active only* (hide closed listings)
+  * Toggle: *Active only* (hide closed listings) — **default on**
   * Toggle: *Hide duplicates*
-  * Toggle: *Unrated only*
+  * Toggle: *Unrated only* — **default on**
   * Toggle: *Shortlisted only* (show starred apartments)
-  * **Min & Max Price Sliders** (filter by monthly rent range)
-  * **Pet Policy Dropdown** (Pets allowed / No pets / Conflict / Unknown)
+  * Toggle: *Exterior window* (vision-flagged room/unit window)
+  * **Min & Max Price Sliders** (10,000–18,000 NTD range, filter by monthly rent)
+  * **Pet Policy Dropdown** (Pets allowed / No pets / Conflict / Unknown) — **default: Pets allowed**
   * **District Filter Dropdown** (English district names)
   * **Text Search Box** (matches English title/summary, district, warnings, and notes)
   * Sort by: *Highest Score*, *Lowest Price*, *Lowest Price / Ping*, *Shortest Days Listed*, *Newest Ingested*
@@ -44,7 +45,7 @@ Clicking any card opens a detail view containing:
 * **Full Local `.webp` Gallery:** Displays all downloaded photos for that listing in order, with click-to-enlarge / keyboard arrow navigation.
 * **Icon-Based Photo Labels:** Replace raw database flags (e.g., `is_bathroom == 1`) with clean visual icons + short English tooltips (e.g., a shower/bathtub icon overlaid on detected bathroom photos).
 * **Icon-Based Feature & Risk Badges:** Convert raw `vision_flags` and penalty flags into scannable English badges with icons—never raw snake_case keys:
-  * Exterior bathroom window (present vs. absent)
+  * Exterior window (present vs. absent) — describes the room/unit, not the bathroom
   * Shower-sink combo faucet warning
   * Open wet-room / drainage risk warning
   * Dedicated kitchen sink

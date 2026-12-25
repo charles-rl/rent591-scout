@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>Rent591 Rental Viewer</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
@@ -12,11 +12,23 @@
   <a class="skip-link" href="#main">Skip to listings</a>
 
   <header class="site-header">
-    <div class="wrap">
-      <h1>Rent591 Rental Viewer</h1>
-      <p class="tagline">Taipei &amp; New Taipei studio apartments — offline snapshot
-        <span id="generated-at" class="muted"></span>
-      </p>
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none"
+               stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 15.5L16 6l11 9.5"></path>
+            <path d="M8 14v11h16V14"></path>
+            <path d="M13.5 25v-6.5h5V25"></path>
+          </svg>
+        </span>
+        <div>
+          <h1>Rent591 Rental Viewer</h1>
+          <p class="tagline">Taipei &amp; New Taipei studio apartments — offline snapshot
+            <span id="generated-at" class="snapshot-chip"></span>
+          </p>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -25,51 +37,70 @@
       <div class="toolbar-row">
         <label class="field field-search">
           <span>Search</span>
-          <input id="q" type="search" placeholder="Title, district, warnings, notes…"
-                 autocomplete="off" spellcheck="false">
+          <span class="search-box">
+            <svg class="search-icon" viewBox="0 0 20 20" width="18" height="18" fill="none"
+                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.5"></circle>
+              <path d="M13.2 13.2L17 17"></path>
+            </svg>
+            <input id="q" type="search" placeholder="Title, district, warnings, notes…"
+                   autocomplete="off" spellcheck="false">
+          </span>
         </label>
         <label class="field">
           <span>District</span>
-          <select id="district">
-            <option value="">All districts</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Sort by</span>
-          <select id="sort">
-            <option value="score">Highest score</option>
-            <option value="price">Lowest price</option>
-            <option value="ppp">Lowest price / ping</option>
-            <option value="days">Shortest days listed</option>
-            <option value="newest">Newest ingested</option>
-          </select>
+          <span class="select-wrap">
+            <select id="district">
+              <option value="">All districts</option>
+            </select>
+          </span>
         </label>
         <label class="field">
           <span>Pets</span>
-          <select id="pets">
-            <option value="">Any pet policy</option>
-            <option value="allowed">Pets allowed</option>
-            <option value="conflict">Pet policy conflict</option>
-            <option value="not_allowed">No pets</option>
-            <option value="unknown">Unknown</option>
-          </select>
+          <span class="select-wrap">
+            <select id="pets">
+              <option value="">Any pet policy</option>
+              <option value="allowed" selected>Pets allowed</option>
+              <option value="not_allowed">No pets</option>
+              <option value="conflict">Pet policy conflict</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </span>
+        </label>
+        <label class="field">
+          <span>Sort by</span>
+          <span class="select-wrap">
+            <select id="sort">
+              <option value="score">Highest score</option>
+              <option value="price">Lowest price</option>
+              <option value="ppp">Lowest price / ping</option>
+              <option value="days">Shortest days listed</option>
+              <option value="newest">Newest ingested</option>
+            </select>
+          </span>
         </label>
         <div class="field field-price">
-          <span>Price range <output id="price-out" for="price-min price-max">Any</output></span>
+          <span>Price range <output id="price-out" for="price-min price-max">NT$ 10,000 – NT$ 18,000</output></span>
           <div class="price-pair">
-            <input id="price-min" type="range" min="8000" max="26000" step="500" value="8000"
-                   aria-label="Minimum monthly rent">
-            <input id="price-max" type="range" min="8000" max="26000" step="500" value="26000"
-                   aria-label="Maximum monthly rent">
+            <label class="price-row">
+              <span>Min</span>
+              <input id="price-min" type="range" min="10000" max="18000" step="500" value="10000"
+                     aria-label="Minimum monthly rent">
+            </label>
+            <label class="price-row">
+              <span>Max</span>
+              <input id="price-max" type="range" min="10000" max="18000" step="500" value="18000"
+                     aria-label="Maximum monthly rent">
+            </label>
           </div>
         </div>
       </div>
       <div class="toolbar-row toolbar-toggles" role="group" aria-label="Quick filters">
         <button type="button" id="t-active" class="toggle" aria-pressed="true">Active only</button>
+        <button type="button" id="t-unrated" class="toggle" aria-pressed="true">Unrated only</button>
         <button type="button" id="t-dupes" class="toggle" aria-pressed="false">Hide duplicates</button>
-        <button type="button" id="t-unrated" class="toggle" aria-pressed="false">Unrated only</button>
         <button type="button" id="t-short" class="toggle" aria-pressed="false">Shortlisted only</button>
-        <button type="button" id="t-bath" class="toggle" aria-pressed="false">Bathroom window</button>
+        <button type="button" id="t-window" class="toggle" aria-pressed="false">Exterior window</button>
         <button type="button" id="t-reset" class="toggle toggle-reset">Reset filters</button>
       </div>
     </search>
