@@ -128,8 +128,8 @@ def _resolve_queries() -> list[tuple[int, list[int]]]:
 # Stage-1 deterministic hard filters (docs/591research.md §3)
 # Certain violations drop the listing; unknown/ambiguous data is kept (soft).
 # --------------------------------------------------------------------------
-HARD_PRICE_MIN = int(os.environ.get("HARD_PRICE_MIN", "10000"))
-HARD_PRICE_MAX = int(os.environ.get("HARD_PRICE_MAX", "17000"))
+HARD_PRICE_MIN = int(os.environ.get("HARD_PRICE_MIN", "11000"))
+HARD_PRICE_MAX = int(os.environ.get("HARD_PRICE_MAX", "18000"))
 HARD_MIN_AREA_PING = float(os.environ.get("HARD_MIN_AREA_PING", "6.0"))
 ACCEPTED_KIND_NAMES = frozenset(ACCEPTED_RENT_KINDS.values())
 COOKING_PROHIBITIONS = (
@@ -159,7 +159,7 @@ def _warn_search_gate_conflicts() -> None:
     gate silently hides listings the gate would accept. Mismatch is not fatal:
     log once per fetch startup and keep going.
     """
-    price_str = os.environ.get("X591_PRICE_STR", "10000_17000")
+    price_str = os.environ.get("X591_PRICE_STR", "11000_18000")
     parts = price_str.split("_")
     try:
         search_lo, search_hi = int(parts[0]), int(parts[1])
@@ -229,7 +229,7 @@ def passes_hard_filters(listing: dict) -> tuple[bool, list[str]]:
 def fetch_raw_listings(fixtures: bool = False, limit: int = -1) -> list[dict]:
     """Return list of {"raw_search": item, "raw_metadata": data|None}."""
     _warn_search_gate_conflicts()
-    price_str = os.environ.get("X591_PRICE_STR", "10000_17000")
+    price_str = os.environ.get("X591_PRICE_STR", "11000_18000")
     first_pages = int(os.environ.get("X591_FIRST_PAGES", "1"))
 
     if fixtures:
@@ -765,7 +765,7 @@ def _relay_main(argv: list[str] | None = None) -> int:
                 region_id=region_id,
                 section_ids=section_ids,
                 kind=kind,
-                price_str=os.environ.get("X591_PRICE_STR", "10000_17000"),
+                price_str=os.environ.get("X591_PRICE_STR", "11000_18000"),
             )
             data = result.get("data", {})
             print(

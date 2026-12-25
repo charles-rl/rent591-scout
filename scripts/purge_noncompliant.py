@@ -2,11 +2,12 @@
 """One-shot purge of data/apartments.db against docs/591research.md hard constraints.
 
 Deletes listings (+ their listing_images / relay_state rows) violating ANY of:
-  * price NULL or outside [10000, 17000] NTD
+  * price NULL or outside [11000, 18000] NTD
   * parsed area < 6.0 ping (NULL area kept: unknown != violating)
   * kind_name not in (獨立套房, 分租套房) — incl. 整層住家 / 雅房 / NULL
   * section NULL or outside the 10 target districts
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -17,8 +18,18 @@ ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "data" / "apartments.db"
 
 ACCEPTED_KINDS = ("獨立套房", "分租套房")
-TARGET_SECTIONS = ("汐止區", "三重區", "南港區", "內湖區", "北投區",
-                   "大同區", "士林區", "蘆洲區", "淡水區", "板橋區")
+TARGET_SECTIONS = (
+    "汐止區",
+    "三重區",
+    "南港區",
+    "內湖區",
+    "北投區",
+    "大同區",
+    "士林區",
+    "蘆洲區",
+    "淡水區",
+    "板橋區",
+)
 
 
 def main() -> int:
@@ -32,7 +43,7 @@ def main() -> int:
         counts = {"price": 0, "area": 0, "kind": 0, "section": 0}
         for lid, price, area, kind_name, section in rows:
             reasons = []
-            if not price or price < 10000 or price > 17000:
+            if not price or price < 11000 or price > 18000:
                 reasons.append("price")
             if area is not None and area < 6.0:
                 reasons.append("area")

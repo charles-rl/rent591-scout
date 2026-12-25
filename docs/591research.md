@@ -35,8 +35,8 @@ Endpoint: `GET https://bff-house.591.com.tw/v3/web/rent/list` (mobile BFF, see `
 
 * **Region / Section (`regionid` / `sectionid`):** numeric IDs from `src/constants591.py`;
   `sectionid` is a comma-joined list (e.g. `27,43`).
-* **Rent Price (`rentprice`):** `10000_17000` — **underscore**-separated TWD/month range
-  (the old `10000$17000` syntax is invalid for this endpoint).
+* **Rent Price (`rentprice`):** `11000_18000` — **underscore**-separated TWD/month range
+  (the old `11000$18000` syntax is invalid for this endpoint).
 * **Rental Kind (`kind`):** single integer per request — `2` = 獨立套房 (independent studio),
   `3` = 分租套房 (sublet suite, private bathroom expected). The BFF API does **not** accept
   comma lists, so the scraper runs **two passes** (kind=2, then kind=3). `4` = 雅房
@@ -46,7 +46,7 @@ Endpoint: `GET https://bff-house.591.com.tw/v3/web/rent/list` (mobile BFF, see `
   GET against `https://m.591.com.tw/` (with 403 re-warm/backoff).
 * Env knobs (`src/ingestion.py`): `X591_QUERIES` (multi-region spec
   `新北市:汐止區,三重區;台北市:南港區`), `X591_KINDS` (`獨立套房,分租套房`),
-  `X591_PRICE_STR` (`10000_17000`), `ENFORCE_HARD_FILTERS`.
+  `X591_PRICE_STR` (`11000_18000`), `ENFORCE_HARD_FILTERS`.
 
 ---
 

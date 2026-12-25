@@ -7,7 +7,7 @@ Rent591 rental scout: 591.com.tw ingestion → DINOv3 dedup → Qwen vision (Oll
 - This host reaches `rent.591.com.tw` / `ntfy.sh` directly (curl 301/200). `scripts/run_incoming.sh` defaults `PROXY_URL=` (empty) → direct-egress mode in `src/utils/proxy_check.py`. Set `PROXY_URL=http://127.0.0.1:8999` for the PC devtunnel hybrid mode (images + ntfy via tunnel); proxy offline → listings stay `pending`, never crash.
 - GitHub Actions relay (`.github/workflows/scrape_relay.yml`) still scrapes on cron (tiers every 15 min / hourly / 3 h, `docs/591research.md` §5) and commits raw payloads + WebP to `data/incoming/` (`auto(ingest): ... [skip ci]`, rebased before push). Never hand-edit `data/incoming/`. Repo var `RELAY_SKIP_IMAGES=true` = text-only relay (591 image CDN 403s datacenter runner IPs).
 - Relay idempotency: per-listing `payload_sha256` + `relay_state` table; both sides skip unchanged.
-- Hard filters live in `src/ingestion.py` `passes_hard_filters` (price 10000–17000 via `HARD_PRICE_MIN`/`HARD_PRICE_MAX`, ≥6 ping, kind 獨立套房/分租套房, cooking/gender exclusions) and are enforced on **both** relay side (`dump_relay_payloads`) and incoming side — change both or payloads mismatch. `ENFORCE_HARD_FILTERS=0` disables.
+- Hard filters live in `src/ingestion.py` `passes_hard_filters` (price 11000–18000 via `HARD_PRICE_MIN`/`HARD_PRICE_MAX`, ≥6 ping, kind 獨立套房/分租套房, cooking/gender exclusions) and are enforced on **both** relay side (`dump_relay_payloads`) and incoming side — change both or payloads mismatch. `ENFORCE_HARD_FILTERS=0` disables.
 
 ## Commands
 

@@ -118,11 +118,11 @@ verified by color-ID round-trip through `/api/chat`.
 
 Config via env vars (defaults shown): `X591_REGION=台北市`, `X591_SECTION=` (or a multi-region
 `X591_QUERIES` spec), `X591_KINDS=獨立套房,分租套房` (`X591_KIND` overrides with one kind),
-`X591_PRICE_STR=10000_17000`, `NTFY_TOPIC=rent591-scout`,
+`X591_PRICE_STR=11000_18000`, `NTFY_TOPIC=rent591-scout`,
 `OLLAMA_BASE_URL=http://localhost:11434`,
 `OLLAMA_MODEL=qwen3.8-flash-next-vision:latest`, `SCORE_THRESHOLD=3.5`,
 `RATED_THRESHOLD=20`. Stage-1 hard filters (`src/ingestion.py`, applied on both the
-relay and the local side): `HARD_PRICE_MIN=10000`, `HARD_PRICE_MAX=17000`,
+relay and the local side): `HARD_PRICE_MIN=11000`, `HARD_PRICE_MAX=18000`,
 `HARD_MIN_AREA_PING=6.0`, `ENFORCE_HARD_FILTERS=1` (set `0` to disable the drops).
 
 Probe tuning (defaults shown). Both Layer-1 probes are Ridge fits; an alpha that

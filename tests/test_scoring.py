@@ -360,7 +360,7 @@ def test_model_save_load_roundtrip_matches(tmp_path):
                 float(rng.uniform(1, 5)),
                 FLAGS_A,
                 ["w"],
-                {"price": int(rng.uniform(10000, 17000)), "area": 8.0},
+                {"price": int(rng.uniform(11000, 18000)), "area": 8.0},
             )
             for _ in range(8)
         ]

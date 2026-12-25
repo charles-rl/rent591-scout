@@ -186,9 +186,9 @@ CREATE TABLE IF NOT EXISTS relay_state (
 | `X591_QUERIES` | — | `"region:section,section;region2:section"` pair list (preferred) |
 | `X591_REGION` / `X591_SECTION` | — | legacy single-query form |
 | `X591_KINDS` | `獨立套房,分租套房` | comma-separated kind names; the BFF API takes one kind int per call, so kinds fan out into separate searches (`X591_KIND` = legacy single kind) |
-| `X591_PRICE_STR` | `10000_17000` | search price band |
+| `X591_PRICE_STR` | `11000_18000` | search price band |
 | `X591_FIRST_PAGES` | `1` | pagination depth per query |
-| `HARD_PRICE_MIN` / `HARD_PRICE_MAX` | `10000` / `17000` | hard-gate bounds |
+| `HARD_PRICE_MIN` / `HARD_PRICE_MAX` | `11000` / `18000` | hard-gate bounds |
 | `HARD_MIN_AREA_PING` | `6.0` | minimum area in ping |
 | `ENFORCE_HARD_FILTERS` | `1` | `0`/`false`/`no` disables the gate |
 
