@@ -82,6 +82,9 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
+    # Concurrent writers (30-min timer + manual runs + availability sweeps) would
+    # otherwise fail immediately with "database is locked" at the default 0 ms.
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA)
     _ensure_columns(conn)
     conn.commit()

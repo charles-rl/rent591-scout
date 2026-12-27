@@ -17,7 +17,16 @@ import requests
 logger = logging.getLogger(__name__)
 
 # DOM strings 591 renders when a listing has been pulled down or never existed.
-DELISTED_MARKERS = ("物件已下架", "此物件已下架", "物件不存在", "找不到您要找的網頁")
+# "頁面不存在" is 591's SOFT-404 page: HTTP 200 + title
+# "591房屋交易網--對不起，您訪問的頁面不存在". Without it, soft-dead listings
+# fail open and stay "active" forever (the relay never re-pushes them either).
+DELISTED_MARKERS = (
+    "物件已下架",
+    "此物件已下架",
+    "物件不存在",
+    "找不到您要找的網頁",
+    "頁面不存在",
+)
 DEAD_STATUS_CODES = (404, 410)
 DEAD_STATUSES = ("closed", "sold", "delisted", "expired", "removed")
 HTTP_TIMEOUT = int(os.environ.get("HEALTH_CHECK_TIMEOUT", "15"))
