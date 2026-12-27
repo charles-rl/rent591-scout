@@ -15,3 +15,12 @@ token.json
 # scripts/export_viewer.py; never commit multi-MB snapshots).
 viewer/listings.json
 viewer/.title_cache.json
+
+# Cloudflare Pages manual-upload bundles (scripts/build_pages_bundle.py):
+# staging dirs + zips are generated artifacts; dataset files (.webp,
+# listings.json, DB) must NEVER be committed.
+/data/pages-stage/
+*.zip
+
+# Wrangler state/logs created in the repo cwd by `wrangler pages` commands.
+.wrangler/

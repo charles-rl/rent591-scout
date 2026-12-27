@@ -22,6 +22,7 @@ Rent591 rental scout: 591.com.tw ingestion → DINOv3 dedup → Qwen vision (Oll
 .venv/bin/python scripts/backup.py            # snapshot DB+model heads → data/backups/ (run before purge_noncompliant.py)
 .venv/bin/python scripts/backfill_vision.py   # resumable Qwen re-run after prompt changes (~200s/listing)
 .venv/bin/python scripts/export_viewer.py     # regenerate the read-only static viewer snapshot (--no-llm skips English titles)
+.venv/bin/python scripts/build_pages_bundle.py $(date +%Y%m%d) # stage Cloudflare Pages upload bundle → data/pages-stage/ (runbook: docs/cloudflare-pages-deploy.md)
 bash scripts/run_incoming.sh                  # git pull --ff-only + --incoming (what the systemd timer runs)
 gh workflow run scrape_relay.yml              # manual relay trigger
 ```
@@ -48,4 +49,4 @@ Dedup test fixtures need structured shapes: DINOv3 CLS collapses on textureless 
 
 ## Deeper docs
 
-`README.md` (relay + hybrid proxy details), `IMPLEMENTATION_OUTLINE.md`, `docs/591research.md` (polling tiers §5, penalty engine §4), `docs/feedback-triage.md` (rating comments: deterministic-code vs dynamic-prompt routing; triage happens in-chat, not in `rate.py`), `docs/rent591-network-access.md` (591 WAF/CDN findings), `docs/ml-rework-audit-2026-10-05.md` (the ML rework audit + its second-council verification addendum §8).
+`README.md` (relay + hybrid proxy details), `IMPLEMENTATION_OUTLINE.md`, `docs/591research.md` (polling tiers §5, penalty engine §4), `docs/feedback-triage.md` (rating comments: deterministic-code vs dynamic-prompt routing; triage happens in-chat, not in `rate.py`), `docs/rent591-network-access.md` (591 WAF/CDN findings), `docs/ml-rework-audit-2026-10-05.md` (the ML rework audit + its second-council verification addendum §8), `docs/cloudflare-pages-deploy.md` (viewer → Cloudflare Pages runbook for "update the website": rebuild bundle → user exports CF creds in their tmux session → agent drives `wrangler pages deploy` via send-keys + /tmp logs → verify; the agent must NEVER type the token — the harness redacts it).
