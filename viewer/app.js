@@ -23,6 +23,7 @@
   const countEl = $('#count');
   const generatedEl = $('#generated-at');
   const qEl = $('#q');
+  const districtBar = $('#district-bar');
   const districtOptions = $('#district-options');
   const districtClear = $('#district-clear');
   const sortEl = $('#sort');
@@ -31,6 +32,10 @@
   const priceMaxEl = $('#price-max');
   const pricePairEl = $('.price-pair');
   const priceOut = $('#price-out');
+  // Live min/max readouts at the track's edges (visual only — the range
+  // inputs' aria-valuetext stays the accessible value).
+  const priceEdgeLo = $('#price-edge-lo');
+  const priceEdgeHi = $('#price-edge-hi');
   const toggles = {
     activeOnly: $('#t-active'),
     hideDupes: $('#t-dupes'),
@@ -177,9 +182,12 @@
   let listings = [];
   const byId = new Map(); // id -> record
   const pool = new Map(); // id -> <article> (built lazily, reused across filters)
-  // District multi-select state: empty Set = all districts; '__other__' is
-  // the empty-district_en bucket (same key the old single-select used).
+  // District multi-select state: empty Set = all districts.
   const districtSel = new Set();
+  // The 'All' chip's checkbox and the rendered option keys, kept at module
+  // scope so syncAllChip() never re-queries the DOM.
+  let districtAllInput = null;
+  const districtKeys = [];
   let shortlist = loadShortlist();
   let detailId = null;
   let lbImages = [];
@@ -739,9 +747,20 @@
 
   // ---------------------------------------------------------------- toolbar
 
-  // District filter bar: one checkbox per district (plus an 'Other /
-  // unknown' bucket when any record has an empty district_en), applied on
-  // every change. An empty selection means all districts.
+  // District filter bar: one checkbox per district, applied on every change.
+  // An empty selection means all districts. The 'Select All' chip is not one
+  // of the options — it sits in the bar right before the Clear button, as
+  // Clear's companion, and is only built when at least one option exists.
+  // Single writer for the All chip's checked state — checked ⟺ every
+  // rendered option key is selected — called from every selection mutation
+  // so the chip can never drift from districtSel.
+  function syncAllChip() {
+    if (districtAllInput) {
+      districtAllInput.checked =
+        districtKeys.length > 0 && districtSel.size === districtKeys.length;
+    }
+  }
+
   function districtItem(value, label) {
     const lab = el('label', 'district-item');
     const box = el('input');
@@ -750,6 +769,7 @@
     box.addEventListener('change', () => {
       if (box.checked) districtSel.add(value);
       else districtSel.delete(value);
+      syncAllChip();
       apply();
     });
     lab.append(box, el('span', null, label));
@@ -758,22 +778,54 @@
 
   function buildDistrictBar() {
     const names = new Set();
-    let other = false;
     for (const r of listings) {
       if (r.district_en) names.add(r.district_en);
-      else other = true;
     }
     const frag = document.createDocumentFragment();
+    // 'Select All' chip: not every option checked → check all of them; every
+    // option checked → uncheck all (same end state as Clear). districtSel
+    // and the checkboxes always agree, so the Set size is the "all
+    // checked?" test. Inserted into the bar right before the Clear button —
+    // outside #district-options — so the option-sync loops never see it.
+    // Built only when at least one option exists — with zero options the
+    // chip would render inert (nothing to select), and syncAllChip()'s
+    // districtAllInput guard keeps every caller safe while it stays null.
+    if (names.size) {
+      const allLab = el('label', 'district-item');
+      const allBox = el('input');
+      allBox.type = 'checkbox';
+      allBox.value = '__all__';
+      // Accessible name must contain the visible text (WCAG 2.5.3).
+      allBox.setAttribute('aria-label', 'Select All districts');
+      allBox.addEventListener('change', () => {
+        const selectAll = districtSel.size !== districtKeys.length;
+        districtSel.clear();
+        if (selectAll) {
+          for (const k of districtKeys) districtSel.add(k);
+        }
+        // The chip lives outside #district-options, so this loop never sees
+        // it; syncAllChip() below owns its checked state.
+        for (const box of districtOptions.querySelectorAll('input[type="checkbox"]')) {
+          box.checked = selectAll;
+        }
+        syncAllChip();
+        apply();
+      });
+      allLab.append(allBox, el('span', null, 'Select All'));
+      districtBar.insertBefore(allLab, districtClear);
+      districtAllInput = allBox;
+    }
     for (const n of [...names].sort((a, b) => a.localeCompare(b))) {
+      districtKeys.push(n);
       frag.append(districtItem(n, n));
     }
-    if (other) frag.append(districtItem('__other__', 'Other / unknown'));
     districtOptions.append(frag);
   }
 
   function clearDistrictSelection() {
     districtSel.clear();
     for (const box of districtOptions.querySelectorAll('input[type="checkbox"]')) box.checked = false;
+    syncAllChip();
   }
 
   function buildPriceRange() {
@@ -804,6 +856,10 @@
     const span = max > min ? max - min : 1;
     pricePairEl.style.setProperty('--fill-lo', ((lo - min) / span) * 100 + '%');
     pricePairEl.style.setProperty('--fill-hi', ((hi - min) / span) * 100 + '%');
+    // Edge readouts mirror the same lo/hi as the fill; fmtPrice keeps the
+    // thousand-separator pattern the cards and detail use.
+    priceEdgeLo.textContent = fmtPrice(lo);
+    priceEdgeHi.textContent = fmtPrice(hi);
     if (lo <= min && hi >= max) {
       priceOut.textContent = 'Any';
     } else if (lo <= min) {

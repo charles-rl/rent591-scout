@@ -33,7 +33,7 @@
 
   <main id="main" tabindex="-1" class="wrap">
     <search class="toolbar" aria-label="Filter and sort listings">
-      <div class="district-bar" role="group" aria-labelledby="district-label">
+      <div id="district-bar" class="district-bar" role="group" aria-labelledby="district-label">
         <span id="district-label" class="district-bar-label">Districts</span>
         <div id="district-options" class="district-options"></div>
         <button type="button" id="district-clear" class="district-clear">Clear</button>
@@ -77,11 +77,15 @@
         </label>
         <div class="field field-price">
           <span>Price range <output id="price-out" for="price-min price-max">NT$ 10,000 – NT$ 18,000</output></span>
-          <div class="price-pair">
-            <input id="price-min" type="range" min="10000" max="18000" step="500" value="10000"
-                   aria-label="Minimum monthly rent">
-            <input id="price-max" type="range" min="10000" max="18000" step="500" value="18000"
-                   aria-label="Maximum monthly rent">
+          <div class="price-row">
+            <span id="price-edge-lo" class="price-edge" aria-hidden="true">NT$ 10,000</span>
+            <div class="price-pair">
+              <input id="price-min" type="range" min="10000" max="18000" step="500" value="10000"
+                     aria-label="Minimum monthly rent">
+              <input id="price-max" type="range" min="10000" max="18000" step="500" value="18000"
+                     aria-label="Maximum monthly rent">
+            </div>
+            <span id="price-edge-hi" class="price-edge" aria-hidden="true">NT$ 18,000</span>
           </div>
         </div>
       </div>

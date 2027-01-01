@@ -461,9 +461,9 @@ search.toolbar {
 /* District filter bar: always-open horizontal checkbox row (replaces the old
  * anchored popover panel, which misanchored to the page bottom after
  * scrolling). app.js builds one .district-item checkbox per district from
- * the listings data; the options wrap instead of overflowing narrow
- * viewports. Focus rings come from the global :focus-visible rule further
- * down the file — never add outline:none here. */
+ * the listings data, plus a 'Select All' chip in the bar; the options wrap
+ * instead of overflowing narrow viewports. Focus rings come from the global
+ * :focus-visible rule further down the file — never add outline:none here. */
 .district-bar {
   display: flex;
   flex-wrap: wrap;
@@ -559,6 +559,33 @@ search.toolbar {
   font-variant-numeric: tabular-nums;
   text-transform: none;
   letter-spacing: normal;
+}
+
+/* Live min/max readouts at the edges of the dual-thumb track, built in the
+ * markup and kept in sync by updatePriceOut() (aria-hidden — the range
+ * inputs' aria-valuetext stays the accessible value). Muted + tabular like
+ * the other numeric readouts; nowrap so a narrow viewport shrinks the
+ * track instead of wrapping the labels. */
+.price-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.price-edge {
+  flex: none;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+/* The track takes the row's leftover width; the readouts never shrink. */
+.price-row .price-pair {
+  flex: 1 1 0%;
+  min-inline-size: 0;
 }
 
 /* Dual-thumb range on ONE shared track: both native inputs are overlaid on
