@@ -835,7 +835,7 @@
     }
     if (!Number.isFinite(hi)) return;
     const step = 500;
-    const min = 10000;
+    const min = 9000;
     const max = Math.max(18000, Math.ceil(hi / step) * step);
     for (const input of [priceMinEl, priceMaxEl]) {
       input.min = String(min);

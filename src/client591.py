@@ -184,7 +184,7 @@ class Client591:
             kind: Room type. e.g. 1=整層住家, 2=獨立套房, 3=分租套房, 4=雅房 (see RENT_KINDS)
             shape_ids: Building shape. e.g. [2] = 電梯大樓 (see SHAPES in constants)
             pattern_ids: Room count. e.g. [3] = 3房 (see PATTERNS in constants)
-            price_str: Monthly rent range in TWD. e.g. "11000_18000"
+            price_str: Monthly rent range in TWD. e.g. "9000_18000"
             keywords: Free-text search within listing titles/descriptions.
         """
         params: dict = {

@@ -30,7 +30,7 @@ A clean, scannable grid where each apartment card displays:
   * Toggle: *Unrated only* — **default on**
   * Toggle: *Shortlisted only* (show starred apartments)
   * Toggle: *Exterior window* (vision-flagged room/unit window)
-  * **Min & Max Price Sliders** (10,000–18,000 NTD range, filter by monthly rent)
+  * **Min & Max Price Sliders** (9,000–18,000 NTD range, filter by monthly rent)
   * **Pet Policy Dropdown** (Pets allowed / No pets / Conflict / Unknown) — **default: Pets allowed**
   * **District Filter Dropdown** (English district names)
   * **Text Search Box** (matches English title/summary, district, warnings, and notes)

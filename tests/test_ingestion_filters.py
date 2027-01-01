@@ -64,7 +64,7 @@ def test_price_band_and_kind_defaults_under_clean_env():
     }
     code = (
         "from src import ingestion\n"
-        "assert ingestion.HARD_PRICE_MIN == 11000, ingestion.HARD_PRICE_MIN\n"
+        "assert ingestion.HARD_PRICE_MIN == 9000, ingestion.HARD_PRICE_MIN\n"
         "assert ingestion.HARD_PRICE_MAX == 18000, ingestion.HARD_PRICE_MAX\n"
         "assert set(ingestion.ACCEPTED_KIND_NAMES) == {'獨立套房', '分租套房'}\n"
     )

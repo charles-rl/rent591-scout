@@ -802,7 +802,7 @@ def test_warn_search_gate_conflicts(monkeypatch, caplog):
     monkeypatch.delenv("X591_KIND", raising=False)
     caplog.set_level(logging.WARNING, logger="src.ingestion")
 
-    monkeypatch.setenv("X591_PRICE_STR", "11000_18000")
+    monkeypatch.setenv("X591_PRICE_STR", "9000_18000")
     monkeypatch.setenv("X591_KINDS", "獨立套房,分租套房")
     ingestion._warn_search_gate_conflicts()
     assert caplog.text == ""
@@ -812,10 +812,20 @@ def test_warn_search_gate_conflicts(monkeypatch, caplog):
     assert "X591_PRICE_STR=12000_20000" in caplog.text
 
     caplog.clear()
-    monkeypatch.setenv("X591_PRICE_STR", "11000_18000")
+    monkeypatch.setenv("X591_PRICE_STR", "9000_18000")
     monkeypatch.setenv("X591_KINDS", "電梯大樓")
     ingestion._warn_search_gate_conflicts()
     assert "does not match the accepted kinds" in caplog.text
+
+    # Shipped-default lockstep: with env unset, the function's own default
+    # "9000_18000" (src/ingestion.py) must agree with HARD_PRICE_MIN/MAX so
+    # NO warning logs; this fails if the default literal is reverted to e.g.
+    # "11000_18000" while the gate stays 9000.
+    caplog.clear()
+    monkeypatch.delenv("X591_PRICE_STR", raising=False)
+    monkeypatch.delenv("X591_KINDS", raising=False)
+    ingestion._warn_search_gate_conflicts()
+    assert caplog.text == "", "shipped X591_PRICE_STR default drifted from the hard gate"
 
 
 # ---------------------------------------------------------------------------
