@@ -1,4 +1,4 @@
-/* Rent591 Rental Viewer — static, offline, no build step.
+/* Offline Rent591 Rental Viewer — static, offline, no build step.
  * Patterns follow the retrieved Modern Web Guidance guides (color, dark-mode,
  * card, css-layout, typography, dialog, light-dismiss, scroll-lock, html,
  * accessibility, browser-ui-theming). */
@@ -315,16 +315,26 @@ code {
   font-size: 0.82rem;
 }
 
+/* Prominent "latest ingestion" chip (max updated_at across records), rendered
+ * in the browser's local timezone; hidden until app.js finds a parseable date. */
 .snapshot-chip {
-  display: inline-block;
-  margin-inline-start: 0.25rem;
-  padding: 0.05rem 0.5rem;
-  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-start: 0.45rem;
+  padding: 0.24rem 0.7rem;
+  border: 1px solid var(--accent);
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
-  color: var(--muted);
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-size: 0.85rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+/* Author display would beat the UA [hidden] rule — keep hiding explicit. */
+.snapshot-chip[hidden] {
+  display: none;
 }
 
 /* ---------------------------------------------------------------- toolbar */
@@ -415,7 +425,9 @@ search.toolbar {
   pointer-events: none;
 }
 
-.search-box input {
+/* Same specificity (0,2,1) as the .field input[type="search"] shorthand above
+ * and later in the file, so this left padding actually wins (icon clearance). */
+.search-box input[type="search"] {
   inline-size: 100%;
   padding-inline-start: 2.3rem;
 }
@@ -446,6 +458,96 @@ search.toolbar {
   pointer-events: none;
 }
 
+/* District filter bar: always-open horizontal checkbox row (replaces the old
+ * anchored popover panel, which misanchored to the page bottom after
+ * scrolling). app.js builds one .district-item checkbox per district from
+ * the listings data; the options wrap instead of overflowing narrow
+ * viewports. Focus rings come from the global :focus-visible rule further
+ * down the file — never add outline:none here. */
+.district-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  padding-block-end: 0.8rem;
+  margin-block-end: 0.85rem;
+  border-block-end: 1px dashed var(--border);
+}
+
+.district-bar-label {
+  flex: none;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.district-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.35rem;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.district-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+  padding: 0.22rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.district-item:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+/* Checked chips borrow the .toggle hover accent language; :has(input:checked)
+ * out-specifies :hover above, so hovering never washes out a selection. */
+.district-item:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-soft-ink);
+}
+
+.district-item input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+/* Bar-local Clear: resets only the district filter. */
+.district-clear {
+  flex: none;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--accent);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+
+.district-clear:hover {
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+}
+
 .field-price {
   flex: 1 1 260px;
   max-inline-size: 360px;
@@ -459,58 +561,59 @@ search.toolbar {
   letter-spacing: normal;
 }
 
+/* Dual-thumb range on ONE shared track: both native inputs are overlaid on
+ * .price-pair (pointer-events land on the thumbs only); the container paints
+ * the 6px track plus the selected span between --fill-lo/--fill-hi, which
+ * updatePriceOut() keeps in sync with the two values. DOM order stacks the
+ * max thumb above the min thumb; .is-dragging keeps the handle being dragged
+ * on top so it is never hidden under its twin while the handles coincide. */
 .price-pair {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.2rem 0.65rem;
+  --fill-lo: 0%;
+  --fill-hi: 100%;
+  position: relative;
+  block-size: 1.5rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background-color: var(--surface-2);
+  background-image: linear-gradient(
+    to right,
+    var(--border-strong) 0 var(--fill-lo),
+    var(--accent) var(--fill-lo) var(--fill-hi),
+    var(--border-strong) var(--fill-hi) 100%
+  );
+  background-size: 100% 6px;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
-.price-row {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-}
-
-.price-row > span {
-  inline-size: 2.1rem;
-  flex: none;
-}
-
-/* Range slider (slider guide): native input, custom track/thumb. */
-.price-row input[type="range"] {
-  --fill: 0%;
+.price-pair input[type="range"] {
   appearance: none;
+  position: absolute;
+  inset: 0;
   inline-size: 100%;
-  block-size: 1.5rem;
+  block-size: 100%;
   margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
   accent-color: var(--accent);
+  pointer-events: none; /* only the thumbs below receive pointer events */
 }
 
-.price-row input[type="range"]::-webkit-slider-runnable-track {
+.price-pair input[type="range"].is-dragging {
+  z-index: 3;
+}
+
+.price-pair input[type="range"]::-webkit-slider-runnable-track {
   block-size: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--accent) 0 var(--fill),
-    var(--border-strong) var(--fill) 100%
-  );
+  background: transparent; /* the container paints the track */
 }
 
-.price-row input[type="range"]::-webkit-slider-thumb {
+.price-pair input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
+  pointer-events: auto;
   inline-size: 18px;
   block-size: 18px;
   margin-block-start: -6px;
@@ -520,17 +623,13 @@ search.toolbar {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
 }
 
-.price-row input[type="range"]::-moz-range-track {
+.price-pair input[type="range"]::-moz-range-track {
   block-size: 6px;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--accent) 0 var(--fill),
-    var(--border-strong) var(--fill) 100%
-  );
+  background: transparent;
 }
 
-.price-row input[type="range"]::-moz-range-thumb {
+.price-pair input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
   inline-size: 16px;
   block-size: 16px;
   border-radius: 50%;
@@ -539,7 +638,7 @@ search.toolbar {
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
 }
 
-.price-row input[type="range"]:focus-visible {
+.price-pair input[type="range"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 999px;
@@ -879,6 +978,16 @@ search.toolbar {
   background: var(--muted);
 }
 
+/* Days-listed is rendered first and emphasized (accent pill); as :first-child
+ * it draws no separator dot, so the dot logic stays coherent. */
+.facts li.fact-days {
+  padding: 0.08rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-weight: 700;
+}
+
 .card-loc {
   margin: 0;
   font-size: 0.77rem;
@@ -1034,6 +1143,7 @@ dialog::backdrop {
 }
 
 .detail-head {
+  flex: none; /* never shrink — .detail-body absorbs all height overflow */
   display: flex;
   align-items: start;
   justify-content: space-between;
@@ -1096,6 +1206,14 @@ dialog::backdrop {
   border: 1px solid var(--border);
   background: var(--surface-2);
   font-variant-numeric: tabular-nums;
+}
+
+/* Matches the card .fact-days emphasis; days-listed renders first. */
+.detail-facts span.fact-days {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-soft-ink);
+  font-weight: 700;
 }
 
 /* Gallery */
@@ -1305,7 +1423,15 @@ details.zh dd {
   overflow-wrap: anywhere;
 }
 
+/* Sticky footer inside the dialog: head and action bar are flex:none, so
+ * .detail-body absorbs all height overflow and scrolls between them. The bar
+ * keeps a solid background above the scrolled content and scrolls
+ * horizontally instead of wrapping when the two buttons get cramped. */
 .detail-actions {
+  flex: none;
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1313,10 +1439,17 @@ details.zh dd {
   padding: 0.85rem 1.3rem 1rem;
   border-block-start: 1px solid var(--border);
   background: var(--surface);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+
+.detail-actions > * {
+  flex: none; /* full-size buttons; the row scrolls, never wraps */
 }
 
 .detail-actions .toggle {
   border-radius: var(--radius-sm);
+  white-space: nowrap;
 }
 
 /* Lightbox */
@@ -1432,6 +1565,8 @@ details.zh dd {
   .icon-btn,
   .field input,
   .field select,
+  .district-item,
+  .district-clear,
   .badge,
   .chip {
     border: 1px solid CanvasText;

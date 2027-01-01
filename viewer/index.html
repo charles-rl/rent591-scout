@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Rent591 Rental Viewer</title>
+  <title>Offline Rent591 Rental Viewer</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
@@ -23,10 +23,9 @@
           </svg>
         </span>
         <div>
-          <h1>Rent591 Rental Viewer</h1>
-          <p class="tagline">Taipei &amp; New Taipei studio apartments — offline snapshot
-            <span id="generated-at" class="snapshot-chip"></span>
-          </p>
+          <h1>Offline Rent591 Rental Viewer</h1>
+          <p class="tagline">Taipei &amp; New Taipei studio apartments</p>
+          <span id="generated-at" class="snapshot-chip" hidden></span>
         </div>
       </div>
     </div>
@@ -34,6 +33,11 @@
 
   <main id="main" tabindex="-1" class="wrap">
     <search class="toolbar" aria-label="Filter and sort listings">
+      <div class="district-bar" role="group" aria-labelledby="district-label">
+        <span id="district-label" class="district-bar-label">Districts</span>
+        <div id="district-options" class="district-options"></div>
+        <button type="button" id="district-clear" class="district-clear">Clear</button>
+      </div>
       <div class="toolbar-row">
         <label class="field field-search">
           <span>Search</span>
@@ -45,14 +49,6 @@
             </svg>
             <input id="q" type="search" placeholder="Title, district, warnings, notes…"
                    autocomplete="off" spellcheck="false">
-          </span>
-        </label>
-        <label class="field">
-          <span>District</span>
-          <span class="select-wrap">
-            <select id="district">
-              <option value="">All districts</option>
-            </select>
           </span>
         </label>
         <label class="field">
@@ -82,23 +78,17 @@
         <div class="field field-price">
           <span>Price range <output id="price-out" for="price-min price-max">NT$ 10,000 – NT$ 18,000</output></span>
           <div class="price-pair">
-            <label class="price-row">
-              <span>Min</span>
-              <input id="price-min" type="range" min="10000" max="18000" step="500" value="10000"
-                     aria-label="Minimum monthly rent">
-            </label>
-            <label class="price-row">
-              <span>Max</span>
-              <input id="price-max" type="range" min="10000" max="18000" step="500" value="18000"
-                     aria-label="Maximum monthly rent">
-            </label>
+            <input id="price-min" type="range" min="10000" max="18000" step="500" value="10000"
+                   aria-label="Minimum monthly rent">
+            <input id="price-max" type="range" min="10000" max="18000" step="500" value="18000"
+                   aria-label="Maximum monthly rent">
           </div>
         </div>
       </div>
       <div class="toolbar-row toolbar-toggles" role="group" aria-label="Quick filters">
         <button type="button" id="t-active" class="toggle" aria-pressed="true">Active only</button>
         <button type="button" id="t-unrated" class="toggle" aria-pressed="true">Unrated only</button>
-        <button type="button" id="t-dupes" class="toggle" aria-pressed="false">Hide duplicates</button>
+        <button type="button" id="t-dupes" class="toggle" aria-pressed="true">Hide duplicates</button>
         <button type="button" id="t-short" class="toggle" aria-pressed="false">Shortlisted only</button>
         <button type="button" id="t-window" class="toggle" aria-pressed="false">Exterior window</button>
         <button type="button" id="t-reset" class="toggle toggle-reset">Reset filters</button>

@@ -1,4 +1,4 @@
-/* Rent591 Rental Viewer — static, offline, no build step, no dependencies.
+/* Offline Rent591 Rental Viewer — static, offline, no build step, no dependencies.
  * Data source: viewer/listings.json produced by scripts/export_viewer.py.
  * Serve from the repo root:  python -m http.server --bind 127.0.0.1
  * then open http://127.0.0.1:8000/viewer/
@@ -23,11 +23,13 @@
   const countEl = $('#count');
   const generatedEl = $('#generated-at');
   const qEl = $('#q');
-  const districtEl = $('#district');
+  const districtOptions = $('#district-options');
+  const districtClear = $('#district-clear');
   const sortEl = $('#sort');
   const petsEl = $('#pets');
   const priceMinEl = $('#price-min');
   const priceMaxEl = $('#price-max');
+  const pricePairEl = $('.price-pair');
   const priceOut = $('#price-out');
   const toggles = {
     activeOnly: $('#t-active'),
@@ -37,9 +39,10 @@
     windowOnly: $('#t-window'),
   };
 
-  // Defaults (playbook + user preference): active + unrated + pets allowed.
+  // Defaults (playbook + user preference): active + unrated + duplicates
+  // hidden + pets allowed.
   const DEFAULT_PETS = 'allowed';
-  const DEFAULT_TOGGLES = { activeOnly: true, unratedOnly: true };
+  const DEFAULT_TOGGLES = { activeOnly: true, hideDupes: true, unratedOnly: true };
 
   const detailDlg = $('#detail');
   const detailTitle = $('#detail-title');
@@ -97,6 +100,10 @@
       ['path', { d: 'M4.8 12.8c0-2 1.7-3.3 3.6-3.3s3.6 1.3 3.6 3.3c0 1.2-1 1.9-2.1 1.9-.8 0-1.1.3-1.5.3s-.7-.3-1.5-.3c-1.1 0-2.1-.7-2.1-1.9z' }],
     ],
     bolt: [['path', { d: 'M9 1.5L3.5 9h4l-1 5.5L12 7H8l1-5.5z' }]],
+    clock: [
+      ['circle', { cx: 8, cy: 8, r: 5.5 }],
+      ['path', { d: 'M8 5.2v3l2.1 1.2' }],
+    ],
     stairs: [
       ['path', { d: 'M2 13h3V10h3V7h3V4h3' }],
     ],
@@ -170,6 +177,9 @@
   let listings = [];
   const byId = new Map(); // id -> record
   const pool = new Map(); // id -> <article> (built lazily, reused across filters)
+  // District multi-select state: empty Set = all districts; '__other__' is
+  // the empty-district_en bucket (same key the old single-select used).
+  const districtSel = new Set();
   let shortlist = loadShortlist();
   let detailId = null;
   let lbImages = [];
@@ -360,13 +370,15 @@
     body.append(priceLine);
 
     const facts = el('ul', 'facts');
-    const addFact = (text) => facts.append(el('li', null, text));
-    if (rec.area_ping) addFact(nf.format(rec.area_ping) + ' ping');
-    if (rec.floor_en) addFact(rec.floor_en);
+    const addFact = (text, cls) => facts.append(el('li', cls, text));
+    // Days listed first, emphasized (user ask): as :first-child it draws no
+    // separator dot, so the .facts li:not(:first-child)::before logic holds.
     if (rec.days_on_market != null) {
       const d = Math.round(rec.days_on_market);
-      addFact(d + (d === 1 ? ' day listed' : ' days listed'));
+      addFact(d + (d === 1 ? ' day listed' : ' days listed'), 'fact-days');
     }
+    if (rec.area_ping) addFact(nf.format(rec.area_ping) + ' ping');
+    if (rec.floor_en) addFact(rec.floor_en);
     if (rec.deposit_en) addFact('Deposit ' + rec.deposit_en);
     if (facts.childElementCount) body.append(facts);
 
@@ -418,7 +430,7 @@
     const pMax = Number(priceMaxEl.value);
     return {
       q: qEl.value.trim().toLowerCase(),
-      district: districtEl.value,
+      district: districtSel,
       sort: sortEl.value,
       pets: petsEl.value,
       minPrice: Math.min(pMin, pMax),
@@ -456,9 +468,9 @@
     if (f.windowOnly && !(rec.vision_flags && rec.vision_flags.has_exterior_window === true)) return false;
     if (f.pets && (rec.pet_policy || 'unknown') !== f.pets) return false;
     if (rec.price != null && (rec.price < f.minPrice || rec.price > f.maxPrice)) return false;
-    if (f.district) {
+    if (f.district.size) {
       const d = rec.district_en || '';
-      if (f.district === '__other__' ? d !== '' : d !== f.district) return false;
+      if (d === '' ? !f.district.has('__other__') : !f.district.has(d)) return false;
     }
     if (f.q && !haystack(rec).includes(f.q)) return false;
     return true;
@@ -534,24 +546,25 @@
 
     if (rec.summary_en) detailBody.append(el('p', 'detail-lead', rec.summary_en));
 
-    // Facts
+    // Facts — days listed FIRST, emphasized with the same .fact-days pill as
+    // the cards; then price, size, floor, deposit, kind, building, place.
     const facts = el('div', 'detail-facts');
-    const factTexts = [];
-    if (rec.price != null) factTexts.push(fmtPrice(rec.price) + ' /mo');
-    if (rec.area_ping) factTexts.push(nf.format(rec.area_ping) + ' ping');
-    if (rec.price_per_ping) factTexts.push(fmtPrice(rec.price_per_ping) + ' /ping');
-    if (rec.floor_en) factTexts.push(rec.floor_en);
-    if (rec.deposit_en) factTexts.push('Deposit ' + rec.deposit_en);
+    const factItems = []; // [text, className?]
     if (rec.days_on_market != null) {
       const d = Math.round(rec.days_on_market);
-      factTexts.push(d + (d === 1 ? ' day listed' : ' days listed'));
+      factItems.push([d + (d === 1 ? ' day listed' : ' days listed'), 'fact-days']);
     }
-    if (rec.kind_en) factTexts.push(rec.kind_en);
-    if (rec.building_en && !hasCJK(rec.building_en)) factTexts.push(rec.building_en);
+    if (rec.price != null) factItems.push([fmtPrice(rec.price) + ' /mo']);
+    if (rec.area_ping) factItems.push([nf.format(rec.area_ping) + ' ping']);
+    if (rec.price_per_ping) factItems.push([fmtPrice(rec.price_per_ping) + ' /ping']);
+    if (rec.floor_en) factItems.push([rec.floor_en]);
+    if (rec.deposit_en) factItems.push(['Deposit ' + rec.deposit_en]);
+    if (rec.kind_en) factItems.push([rec.kind_en]);
+    if (rec.building_en && !hasCJK(rec.building_en)) factItems.push([rec.building_en]);
     const placeText = [rec.district_en, rec.city_en].filter(Boolean).join(', ');
-    if (placeText) factTexts.push(placeText);
-    for (const t of factTexts) facts.append(el('span', null, t));
-    if (factTexts.length) {
+    if (placeText) factItems.push([placeText]);
+    for (const [t, cls] of factItems) facts.append(el('span', cls, t));
+    if (factItems.length) {
       const sec = detailSection('Facts');
       sec.append(facts);
       detailBody.append(sec);
@@ -726,7 +739,24 @@
 
   // ---------------------------------------------------------------- toolbar
 
-  function buildDistrictOptions() {
+  // District filter bar: one checkbox per district (plus an 'Other /
+  // unknown' bucket when any record has an empty district_en), applied on
+  // every change. An empty selection means all districts.
+  function districtItem(value, label) {
+    const lab = el('label', 'district-item');
+    const box = el('input');
+    box.type = 'checkbox';
+    box.value = value;
+    box.addEventListener('change', () => {
+      if (box.checked) districtSel.add(value);
+      else districtSel.delete(value);
+      apply();
+    });
+    lab.append(box, el('span', null, label));
+    return lab;
+  }
+
+  function buildDistrictBar() {
     const names = new Set();
     let other = false;
     for (const r of listings) {
@@ -735,16 +765,15 @@
     }
     const frag = document.createDocumentFragment();
     for (const n of [...names].sort((a, b) => a.localeCompare(b))) {
-      const o = el('option', null, n);
-      o.value = n;
-      frag.append(o);
+      frag.append(districtItem(n, n));
     }
-    if (other) {
-      const o = el('option', null, 'Other / unknown');
-      o.value = '__other__';
-      frag.append(o);
-    }
-    districtEl.append(frag);
+    if (other) frag.append(districtItem('__other__', 'Other / unknown'));
+    districtOptions.append(frag);
+  }
+
+  function clearDistrictSelection() {
+    districtSel.clear();
+    for (const box of districtOptions.querySelectorAll('input[type="checkbox"]')) box.checked = false;
   }
 
   function buildPriceRange() {
@@ -765,22 +794,16 @@
     updatePriceOut();
   }
 
-  function syncSliderFill(input) {
-    const min = Number(input.min);
-    const max = Number(input.max);
-    const v = Number(input.value);
-    const pct = max > min ? ((v - min) / (max - min)) * 100 : 0;
-    input.style.setProperty('--fill', pct + '%');
-  }
-
   function updatePriceOut() {
     let lo = Number(priceMinEl.value);
     let hi = Number(priceMaxEl.value);
     if (lo > hi) [lo, hi] = [hi, lo];
     const min = Number(priceMinEl.min);
     const max = Number(priceMaxEl.max);
-    syncSliderFill(priceMinEl);
-    syncSliderFill(priceMaxEl);
+    // One shared track: paint the selected span between the two thumbs.
+    const span = max > min ? max - min : 1;
+    pricePairEl.style.setProperty('--fill-lo', ((lo - min) / span) * 100 + '%');
+    pricePairEl.style.setProperty('--fill-hi', ((hi - min) / span) * 100 + '%');
     if (lo <= min && hi >= max) {
       priceOut.textContent = 'Any';
     } else if (lo <= min) {
@@ -796,7 +819,7 @@
 
   function resetFilters() {
     qEl.value = '';
-    districtEl.value = '';
+    clearDistrictSelection();
     sortEl.value = 'score';
     petsEl.value = DEFAULT_PETS;
     priceMinEl.value = priceMinEl.min;
@@ -858,6 +881,10 @@
       if (changed === priceMinEl) priceMaxEl.value = String(lo);
       else priceMinEl.value = String(hi);
     }
+    // One shared track: keep the handle being dragged above its twin so it
+    // stays visible and grabbable while the two values coincide.
+    priceMinEl.classList.toggle('is-dragging', changed === priceMinEl);
+    priceMaxEl.classList.toggle('is-dragging', changed === priceMaxEl);
     updatePriceOut();
   }
 
@@ -873,7 +900,14 @@
     pTimer = setTimeout(apply, TYPE_MS);
   });
 
-  districtEl.addEventListener('change', apply);
+  // Bar-local Clear: unchecks every district checkbox and re-renders — it
+  // resets only this filter, never the rest of the toolbar (that is what
+  // the Reset filters button is for).
+  districtClear.addEventListener('click', () => {
+    clearDistrictSelection();
+    apply();
+  });
+
   sortEl.addEventListener('change', apply);
   petsEl.addEventListener('change', apply);
 
@@ -933,6 +967,33 @@
 
   // ---------------------------------------------------------------- init
 
+  // updated_at is SQLite CURRENT_TIMESTAMP: a UTC wall-clock string with a
+  // space separator. Browsers parse 'YYYY-MM-DD HH:MM:SS' (no Z) as LOCAL
+  // time, so normalize to ISO-8601 UTC before parsing.
+  function parseUtcStamp(s) {
+    const ms = Date.parse(String(s).replace(' ', 'T') + 'Z');
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  // One pass at init (never inside apply()): the chip shows the newest
+  // updated_at across all records — the last time data was ingested — via
+  // fmtDate, which renders in the browser's local timezone. With no
+  // parseable date the chip stays hidden (never a wrong or empty date).
+  function setLatestUpdateChip(recs) {
+    let latest = null;
+    for (const r of recs) {
+      const ms = parseUtcStamp(r.updated_at);
+      if (ms != null && (latest == null || ms > latest)) latest = ms;
+    }
+    if (latest == null) {
+      generatedEl.hidden = true;
+      return;
+    }
+    generatedEl.textContent = 'Latest Apartment Update ' + fmtDate(new Date(latest).toISOString());
+    generatedEl.prepend(icon('clock'));
+    generatedEl.hidden = false;
+  }
+
   async function init() {
     let data;
     try {
@@ -947,8 +1008,8 @@
     }
     listings = Array.isArray(data.listings) ? data.listings : [];
     for (const r of listings) byId.set(String(r.id), r);
-    if (data.generated_at) generatedEl.textContent = '· snapshot ' + fmtDate(data.generated_at);
-    buildDistrictOptions();
+    setLatestUpdateChip(listings);
+    buildDistrictBar();
     buildPriceRange();
     petsEl.value = DEFAULT_PETS;
     for (const [name, btn] of Object.entries(toggles)) {
