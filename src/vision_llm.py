@@ -21,6 +21,13 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+# NOTE: on this host the local model server is Strata, not Ollama (installed at
+# ~/.local/share/strata; OpenAI-compatible /v1 endpoints). Strata already serves
+# qwen3.8-flash-next-iq3_s (vision-capable) on :8878 and qwen4-35b-a3b on :8879
+# (viewer text). The OLLAMA_* names below are historical; to run vision here set
+# OLLAMA_BASE_URL=http://127.0.0.1:8878/v1 (auto-detected as OpenAI-compatible,
+# or force VLM_PROTOCOL=openai) and OLLAMA_MODEL=qwen3.8-flash-next-iq3_s.
+# The defaults assume a separate Ollama server instead.
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.8-flash-next-vision:latest")
 # Rater protocol: "openai" forces the OpenAI-compatible /v1/chat/completions path
